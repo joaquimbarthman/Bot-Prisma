@@ -1,4 +1,4 @@
-import { ButtonBuilder, ButtonStyle, ComponentType, MessageFlags, PermissionFlagsBits, type APIContainerComponent, type ButtonInteraction, type ChatInputCommandInteraction, type Client, type Guild, type Message, type TextChannel, type User } from "discord.js";
+import { ButtonBuilder, ButtonStyle, ComponentType, escapeMarkdown, MessageFlags, PermissionFlagsBits, type APIContainerComponent, type ButtonInteraction, type ChatInputCommandInteraction, type Client, type Guild, type Message, type TextChannel, type User } from "discord.js";
 import { aiModeration } from "./ai.js";
 import { config } from "../../config.js";
 import { verificationBlockEmoji, verificationCheckEmoji } from "../../emoji-manager.js";
@@ -9,6 +9,10 @@ import { forgiveMember, punishMember } from "./punishment-role.js";
 
 const BAN_DELETE_MESSAGE_SECONDS = 48 * 60 * 60;
 const DISCORD_USER_ID = /^\d{17,20}$/;
+
+function banConfirmation(user: User): string {
+  return `**${escapeMarkdown(user.username)}** foi banido do servidor. As mensagens enviadas por essa conta nas últimas 48 horas foram removidas.`;
+}
 
 async function banUser(guild: Guild, userId: string, moderator: User): Promise<User> {
   const user = await guild.client.users.fetch(userId);
@@ -54,6 +58,13 @@ export function showModerationActions(count: number, warningLimit = config.warni
   return warningLimit > 0 && count > 0 && count % warningLimit === 0;
 }
 
+export function moderationTextForPrisma(content: string, botId?: string): string {
+  const vocative = /^(?:prisma\s*,\s*|<@!?(\d+)>\s*[, ]*\s*)/iu.exec(content.trim());
+  if (!vocative || (vocative[1] && vocative[1] !== botId)) return content;
+  const opinion = /^(?:(?:ess[ae]|est[ae]|[oa])\s+)?(?:atualização|update|evento|jogo|partida|missão)\s+(?:tá|está|é|foi|ficou)\s+(?:uma\s+)?merda[.!?]*$/iu;
+  return opinion.test(content.trim().slice(vocative[0].length)) ? content.replace(/\b(?:uma\s+)?merda\b/iu, "ruim") : content;
+}
+
 export async function handleModerationMessage(client: Client, message: Message): Promise<boolean> {
   if (!message.inGuild() || !message.content) return false;
   const inMonitoredChannel = config.monitoredChannelIds.has(message.channelId);
@@ -62,11 +73,14 @@ export async function handleModerationMessage(client: Client, message: Message):
   if (hasCensorshipBypassRole(message.member)) { log(message, "IGNORADA_CARGO_SEM_CENSURA"); return false; }
   if (config.ignoreAdministrators && message.member?.permissions.has(PermissionFlagsBits.Administrator)) { log(message, "IGNORADA_ADMIN"); return false; }
 
-  const local = localModeration(message.content);
+  const aiChannel = [message.channelId, message.channel.isThread() ? message.channel.parentId : null]
+    .some((id) => id && id === config.prismaAi.generalChannelId);
+  const moderationText = config.prismaAi.enabled && aiChannel ? moderationTextForPrisma(message.content, client.user?.id) : message.content;
+  const local = localModeration(moderationText);
   const state = await getModerationState(message.guildId, message.author.id);
   const monitoredByAi = isAiMonitoringActive(state);
   log(message, local.flagged ? "SINALIZADA_LOCAL" : monitoredByAi ? "ENVIADA_MODERACAO_IA" : "LIBERADA_FILTRO_LOCAL");
-  const result = local.flagged ? local : monitoredByAi ? await aiModeration(message.content) : local;
+  const result = local.flagged ? local : monitoredByAi ? await aiModeration(moderationText) : local;
   if (!result.flagged) { log(message, "LIBERADA_APOS_ANALISE"); return false; }
 
   const reason = reasonInPortuguese(result.category);
@@ -173,7 +187,7 @@ export async function handleModerationButton(interaction: ButtonInteraction): Pr
     if (action === "banir") {
       if (!member?.bannable) throw new Error("Membro não encontrado ou não pode ser banido.");
       const user = await banUser(interaction.guild, userId, interaction.user);
-      await interaction.editReply(`${user.tag} foi banido do servidor e as mensagens das últimas 48 horas foram apagadas.`);
+      await interaction.editReply(banConfirmation(user));
     } else if (action === "confiar") {
       await resetModerationState(interaction.guild.id, userId);
       if (member) { if (member.isCommunicationDisabled()) await member.timeout(null, `Confiança restaurada por ${interaction.user.tag}`); await forgiveMember(member); }
@@ -208,7 +222,7 @@ export async function handleModerationCommand(interaction: ChatInputCommandInter
     await interaction.deferReply({ flags: ["Ephemeral"] });
     try {
       const user = await banUser(interaction.guild, userId, interaction.user);
-      await interaction.editReply(`${user.tag} (${user.id}) foi banido do servidor e as mensagens das últimas 48 horas foram apagadas.`);
+      await interaction.editReply(banConfirmation(user));
     } catch (error) {
       console.error(`[MODERADOR] Falha ao banir ${userId}:`, error);
       await interaction.editReply("Não consegui banir esse usuário. Verifique o ID, minhas permissões e a hierarquia de cargos.");

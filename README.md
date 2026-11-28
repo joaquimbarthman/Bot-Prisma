@@ -36,11 +36,11 @@ Preencha `OPENAI_API_KEY` para ativar a análise de assédio, ameaças e discurs
 
 ## Prisma IA
 
-O módulo isolado fica em `src/modules/ai/`. Somente membros com o cargo definido em `AI_ACCESS_ROLE_ID` podem gerar chamadas. Boosters recebem esse cargo automaticamente; o bot precisa de **Gerenciar cargos** e seu cargo deve ficar acima do cargo de acesso na hierarquia. Configure `AI_GENERAL_CHANNEL_ID` e `AI_PANEL_CHANNEL_ID`, reinicie o bot e use `/configurar-prisma` para publicar o painel único.
+O módulo da Prisma fica em `src/modules/ai/`. A conversa ocorre em `AI_GENERAL_CHANNEL_ID` e segue as regras de acesso do servidor. O menu **Painéis** é publicado no canal `1538026735017394238` na inicialização. Administradores podem republicá-lo com `/configurar-prisma`.
 
-Com `SUPABASE_URL` e `SUPABASE_SECRET_KEY`, preferências, relacionamento adaptativo, estado emocional/temperamento por pessoa, histórico temporário, métricas e interações espontâneas usam o Supabase. Em instalações novas, execute `supabase/schema.sql`; em bancos existentes, execute as migrations pendentes de `supabase/migrations/` no SQL Editor antes de publicar o novo código.
+Com `SUPABASE_URL` e `SUPABASE_SECRET_KEY`, preferências, vínculo, estado emocional, histórico temporário e métricas usam o Supabase. Em instalações novas, execute `supabase/schema.sql`.
 
-A personalidade-base da Prisma é fixa e fica versionada em `data/personality/prisma.json` (caminho substituível por `PRISMA_SOUL_PATH`). O arquivo reúne as regras de tom e a referência das regras executadas por `buildRuntimePrompt()` em formato JSON. Usuários não escolhem presets nem scores emocionais: familiaridade, calor, paciência, brincadeira, confiança e temperamento evoluem gradualmente a partir das conversas. O texto do histórico expira em 48 horas, enquanto o resumo da relação, até cinco marcos não sensíveis e o estilo preferido persistem sob validação rígida e cooldown de sete dias. O painel permite apagar o histórico, remover o apelido ou reiniciar a relação, inclusive depois de perder o acesso à IA.
+A personalidade-base da Prisma fica em `data/personality/prisma.json` (caminho substituível por `PRISMA_SOUL_PATH`). No painel pessoal, cada membro pode definir apelido e aniversário, ver o vínculo e apagar conversas salvas, memórias e vínculo de uma vez.
 
 `prisma_memories` é a fonte oficial das preferências e estilos aprendidos. `prisma_user_profiles` funciona somente como cache consolidado dessas memórias; configurações escolhidas pela própria pessoa continuam em `user_settings`, e `prisma_relationships` guarda apenas a evolução do vínculo e seus marcos.
 
@@ -50,18 +50,16 @@ Memórias possuem ciclo de vida: somente registros `active` entram no contexto; 
 
 A validade é renovada quando surge nova evidência, e todos os tipos de memória duram no máximo 180 dias desde a confirmação mais recente. Emoções não usam esse prazo porque possuem decaimento próprio.
 
-As mensagens têm ciclos distintos: `conversation_history` retém somente 48 horas para contexto imediato e `prisma_messages` funciona como fila, apagada assim que o dia é resumido. Em `prisma_period_summaries`, os diários com mais de 7 dias viram semanais, os semanais com mais de 90 dias viram mensais e os mensais permanecem por 365 dias.
+As conversas salvas em `prisma_messages` expiram após 24 horas. Resumos antigos seguem seus prazos de retenção.
 
 Para limitar o crescimento do banco, memórias `forgotten` são removidas 180 dias depois da mudança de status e versões `superseded` são removidas depois de 365 dias. Memórias `active` nunca são apagadas diretamente pela retenção: primeiro vencem e passam para `forgotten`.
 
-No Supabase, `save_prisma_daily_summary` salva o resumo e remove as mensagens da fila na mesma transação. `enforce_prisma_retention` centraliza a limpeza periódica das tabelas; o código mantém um fallback compatível enquanto as migrations ainda não tiverem sido aplicadas.
+Sem as duas variáveis do Supabase, o módulo usa `data/ai-module.json` em modo local. O arquivo contém dados de usuários e nunca deve ser versionado. Custos são estimados com os preços e a cotação definidos no `.env`, e novas chamadas são bloqueadas ao atingir `AI_MONTHLY_BUDGET_BRL`.
 
-Sem as duas variáveis do Supabase, o módulo usa `data/ai-module.json` em modo local explícito. Com Supabase configurado, uma falha remota não recorre a cópias locais antigas: histórico, preferências e limites falham de forma conservadora. O arquivo local contém dados de usuários, usa permissão restrita e nunca deve ser versionado. O contexto enviado é limitado por 48 horas, quantidade de mensagens e caracteres. Custos são estimados com os preços e cotação definidos no `.env`, e novas chamadas são bloqueadas ao atingir `AI_MONTHLY_BUDGET_BRL`.
+## Jogar
 
-## LFG
-
-O painel LFG é publicado como uma mensagem no chat, sem uso de fórum ou criação de calls privadas. O módulo persiste sessões em `data/lfg-module.json`; configure opcionalmente `LFG_PANEL_CHANNEL_ID`, `LFG_STAFF_ROLE_ID`, `LFG_MAX_OPEN_PER_USER`, `LFG_CREATE_COOLDOWN_SECONDS` e `LFG_NOW_EXPIRY_MINUTES`.
+O canal Jogar aceita texto e recebe reações com os ícones dos jogos mencionados. Convites com ping no canal geral configurado em `AI_GENERAL_CHANNEL_ID` são republicados no canal Jogar. Use `LFG_CHANNEL_ID` para apontar para outro canal. A Prisma precisa conseguir ler o histórico, apagar mensagens, publicar e adicionar reações nos canais envolvidos.
 
 ## Calls Personalizadas
 
-O painel público de Calls Personalizadas abre uma interface privada em Components V2. O cargo `🫧 Personalizado` controla o acesso administrativo; cada call recebe um canal de voz e um cargo próprios com o nome `💦 • Call {username}`. Os IDs podem ser substituídos com `CUSTOM_CALL_PANEL_CHANNEL_ID`, `CUSTOM_CALL_CATEGORY_ID`, `CUSTOM_CALL_ACCESS_ROLE_ID` e, opcionalmente, `CUSTOM_CALL_LOG_CHANNEL_ID`.
+O menu **Painéis** abre um painel privado para criar e gerenciar a call `🔊・call {username}`. O dono adiciona ou remove membros com permissões individuais do Discord. A categoria pode ser configurada em `CUSTOM_CALL_CATEGORY_ID`.

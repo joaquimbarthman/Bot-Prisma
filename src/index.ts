@@ -5,12 +5,12 @@ import { setupCustomEmojis } from "./emoji-manager.js";
 import { handleGalleryInteraction, handleGalleryMessage, refreshGalleryButtons } from "./modules/gallery/index.js";
 import { startHealthServer } from "./health-server.js";
 import { handleModerationButton, handleModerationCommand, handleModerationMessage } from "./modules/moderation/moderation-feature.js";
-import { handleAiInteraction, handleAiMessage, handleAiPresenceUpdate, startAiCleanup } from "./modules/ai/index.js";
-import { grantAccessRoleToBooster, syncBoosterAccessRoles } from "./modules/ai/permissions.js";
+import { handleAiInteraction, handleAiMessage, startAiCleanup } from "./modules/ai/index.js";
 import { handleVerificationInteraction, handleVerificationMessage, startVerificationModule } from "./modules/verification/index.js";
 import { handleReportInteraction, startReportModule } from "./modules/reports/index.js";
-import { handleLfgInteraction, handleLfgMessageDelete, handleLfgVoiceState, startLfgCleanup, startLfgModule } from "./modules/lfg/index.js";
-import { handleCustomCallInteraction, handleCustomCallVoiceState, startCustomCallsModule, syncCustomCallAccess, syncCustomCallAccessRoles, syncCustomCallHistory } from "./modules/custom-calls/index.js";
+import { handleGameChat, redirectGameInvite, startGameChat } from "./modules/lfg/index.js";
+import { handleCustomCallInteraction, handleCustomCallVoiceState, migrateCustomCalls } from "./modules/custom-calls/index.js";
+import { handlePanelsInteraction, publishPanels } from "./modules/panels.js";
 import { handleNewPunishmentChannel, syncPunishmentPermissions } from "./modules/moderation/punishment-role.js";
 import { handleBumpMessage, startBumpReminder } from "./modules/bump-reminder/index.js";
 import { grantPairedRoleOnce, syncPairedRoleGrants } from "./modules/paired-role-grant/index.js";
@@ -42,37 +42,33 @@ client.once(Events.ClientReady, async (ready) => {
     : Routes.applicationCommands(config.clientId);
   await rest.put(route, { body: commands });
   await setupCustomEmojis(ready);
-  await startCustomCallsModule(ready).catch((error) => console.error("[CUSTOM-CALL] Falha ao publicar o painel:", error));
+  await publishPanels(ready).catch((error) => console.error("[PAINÉIS] Falha ao publicar o menu:", error));
   await refreshGalleryButtons(ready);
   await startVerificationModule(ready);
   await startReportModule(ready);
-  await startLfgModule(ready);
+  await startGameChat(ready);
   const guild = config.guildId ? await ready.guilds.fetch(config.guildId).catch(() => null) : ready.guilds.cache.first();
   if (guild) {
-    await syncCustomCallHistory(guild).catch((error) => console.error("[CUSTOM-CALL] Falha ao proteger o histórico das calls existentes:", error));
     // Buscar todos os membros usa o opcode 8, que possui um limite rigoroso no
     // Gateway. As sincronizações abaixo devem compartilhar a mesma resposta.
     const members = await guild.members.fetch().catch((error) => {
       console.error("[MEMBROS] Falha ao carregar membros para as sincronizações iniciais:", error);
       return null;
     });
+    await migrateCustomCalls(guild).catch((error) => console.error("[CUSTOM-CALL] Falha ao migrar as calls existentes:", error));
     if (members) {
       const pairedRoleCount = await syncPairedRoleGrants(guild, members).catch((error) => {
         console.error("[CARGO-DUPLO] Falha ao sincronizar concessões:", error);
         return 0;
       });
       console.log(`[CARGO-DUPLO] ${pairedRoleCount} membro(s) processado(s) nesta inicialização.`);
-      await syncBoosterAccessRoles(guild, members).catch((error) => console.error("[PRISMA-IA] Falha ao sincronizar Boosters:", error));
-      await syncCustomCallAccessRoles(guild, members).catch((error) => console.error("[CUSTOM-CALL] Falha ao sincronizar acessos:", error));
       await syncLevelingRoles(guild, members).catch((error) => console.error("[LEVELING] Falha ao sincronizar cargos:", error));
     } else {
       console.error("[CARGO-DUPLO] Sincronização inicial ignorada porque os membros não foram carregados.");
-      console.error("[PRISMA-IA] Sincronização inicial de Boosters ignorada porque os membros não foram carregados.");
     }
     await syncPunishmentPermissions(guild).catch((error) => console.error("[CASTIGO] Falha ao sincronizar permissões:", error));
   }
   startAiCleanup(ready);
-  startLfgCleanup(ready);
   startBumpReminder(ready);
   startLevelingModule(ready);
   console.log(`Prisma conectado como ${ready.user.tag}. IA: ${config.openAiKey ? "ativa" : "desativada"}.`);
@@ -112,28 +108,19 @@ client.on(Events.ChannelCreate, async (channel) => {
   await syncLevelBenefitsForChannel(channel).catch((error) => console.error("[LEVELING] Falha ao aplicar beneficios no novo canal:", error));
 });
 
-client.on(Events.PresenceUpdate, async (oldPresence, newPresence) => {
-  await handleAiPresenceUpdate(client, oldPresence, newPresence);
-});
-
 client.on(Events.VoiceStateUpdate, async (oldState, newState) => {
   await handleCustomCallVoiceState(oldState, newState).catch((error) => console.error(`[CUSTOM-CALL] Falha ao processar entrada ou saída da call de ${newState.id}:`, error));
   await handleLevelingVoiceState(oldState, newState).catch((error) => console.error(`[LEVELING] Falha ao atualizar tempo de voz de ${newState.id}:`, error));
-  await handleLfgVoiceState(oldState, newState).catch((error) => console.error(`[LFG] Falha ao atualizar a call atual de ${newState.id}:`, error));
 });
 
 client.on(Events.GuildMemberUpdate, async (oldMember, newMember) => {
   if (config.guildId && newMember.guild.id !== config.guildId) return;
   await grantPairedRoleOnce(newMember).catch((error) => console.error(`[CARGO-DUPLO] Falha ao processar ${newMember.id}:`, error));
-  await grantAccessRoleToBooster(newMember).catch((error) => console.error(`[PRISMA-IA] Falha ao conceder cargo ao Booster ${newMember.id}:`, error));
-  await syncCustomCallAccess(newMember).catch((error) => console.error(`[CUSTOM-CALL] Falha ao sincronizar acesso de ${newMember.id}:`, error));
 });
 
 client.on(Events.GuildMemberAdd, async (member) => {
   if (config.guildId && member.guild.id !== config.guildId) return;
   await grantPairedRoleOnce(member).catch((error) => console.error(`[CARGO-DUPLO] Falha ao processar novo membro ${member.id}:`, error));
-  await grantAccessRoleToBooster(member).catch((error) => console.error(`[PRISMA-IA] Falha ao verificar cargo do novo membro ${member.id}:`, error));
-  await syncCustomCallAccess(member).catch((error) => console.error(`[CUSTOM-CALL] Falha ao verificar acesso do novo membro ${member.id}:`, error));
 });
 
 client.on(Events.GuildMemberRemove, async (member) => {
@@ -144,13 +131,19 @@ client.on(Events.GuildMemberRemove, async (member) => {
 client.on(Events.MessageCreate, async (message) => {
   let activeFeature: PublicFeature = "system";
   try {
-    void handleBumpMessage(client, message);
+    if (message.channelId === config.bumpReminder.channelId) {
+      await handleBumpMessage(client, message)
+        .catch((error) => console.error(`[BUMP] Falha ao processar mensagem ${message.id}:`, error));
+      return;
+    }
     if (message.author.bot) return;
+    activeFeature = "lfg"; if (await handleGameChat(message)) return;
     activeFeature = "leveling"; if (await handleLevelingMessage(message)) return;
     if (await handleDirectMessage(message)) return;
     activeFeature = "verification"; if (await handleVerificationMessage(message)) return;
     activeFeature = "gallery"; if (await handleGalleryMessage(message)) return;
     activeFeature = "moderation"; if (await handleModerationMessage(client, message)) return;
+    activeFeature = "lfg"; if (await redirectGameInvite(message)) return;
     activeFeature = "ai";
     await handleAiMessage(client, message);
   } catch (error) {
@@ -164,15 +157,31 @@ client.on(Events.MessageCreate, async (message) => {
   }
 });
 
-client.on(Events.MessageDelete, async (message) => {
-  await handleLfgMessageDelete(message).catch((error) => console.error(`[LFG] Falha ao limpar recursos do anúncio ${message.id}:`, error));
+client.on(Events.MessageUpdate, async (_, message) => {
+  if (message.channelId !== config.lfg.channelId) return;
+  try {
+    await handleGameChat(message.partial ? await message.fetch() : message);
+  } catch (error) {
+    console.error(`[JOGAR] Falha ao processar a edição da mensagem ${message.id}:`, error);
+  }
 });
 
 client.on(Events.InteractionCreate, async (interaction) => {
   let activeFeature: PublicFeature = "system";
   try {
+    if (interaction.channelId === config.bumpReminder.channelId) {
+      if (interaction.isAutocomplete()) await interaction.respond([]);
+      if (interaction.isCommand()) {
+        await interaction.reply({
+          content: `<@${interaction.user.id}>, este canal é reservado ao **/bump** do DISBOARD.`,
+          flags: ["Ephemeral"],
+          allowedMentions: { parse: [] },
+        });
+      }
+      return;
+    }
+    if (await handlePanelsInteraction(interaction)) return;
     activeFeature = "custom-calls"; if (await handleCustomCallInteraction(interaction)) return;
-    activeFeature = "lfg"; if (await handleLfgInteraction(interaction)) return;
     activeFeature = "reports"; if (await handleReportInteraction(interaction)) return;
     activeFeature = "verification"; if (await handleVerificationInteraction(interaction)) return;
     activeFeature = "ai"; if (await handleAiInteraction(interaction)) return;

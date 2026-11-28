@@ -70,7 +70,7 @@ function publicPanelComponents(): APIContainerComponent[] {
   };
   const banner: APIContainerComponent = {
     type: ComponentType.Container,
-    components: [{ type: ComponentType.MediaGallery, items: [{ media: { url: "https://imgur.com/SAg0MOT.gif" } }] }],
+    components: [{ type: ComponentType.MediaGallery, items: [{ media: { url: "https://i.imgur.com/pt9nwCo.jpg" } }] }],
   };
   const action: APIContainerComponent = {
     type: ComponentType.Container,

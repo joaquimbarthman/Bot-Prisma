@@ -2,7 +2,7 @@ import type { HistoryItem } from "./store.js";
 
 const LRCLIB_BASE_URL = "https://lrclib.net/api";
 const REQUEST_HEADERS = { "User-Agent": "Bot-Prisma/1.0 (lyrics-context)" };
-export type LyricsIntent = "full_lyrics" | "excerpt" | "favorite_part" | "meaning" | "unknown";
+export type LyricsIntent = "full_lyrics" | "excerpt" | "favorite_part" | "opinion" | "meaning" | "unknown";
 export type TrackQuery = { trackName: string; artistName?: string; albumName?: string; duration?: number; source: "user" | "spotify" | "history" | "context" };
 export type LyricsResearch = { status: "found"; intent: Exclude<LyricsIntent, "unknown">; trackName: string; artistName: string; lyrics: string; confidence: "high" };
 export type LyricsResearchResult = LyricsResearch
@@ -26,6 +26,9 @@ export function normalizeTrackText(value: string): string {
 
 export function detectLyricsIntent(content: string, history: HistoryItem[] = []): LyricsIntent {
   const text = normalizeTrackText(content.replace(/<@!?\d+>/g, " "));
+  const songOpinion = /\b(?:oq|o que|que)\s+(?:vc|voce|tu)\s+(?:acha|achou|pensa|pensou)\b/.test(text)
+    && /\b(?:dessa|desta|nessa|musica|faixa|som|cancao|dela)\b/.test(text);
+  if (songOpinion) return "opinion";
   if (!LYRIC_REFERENCE_WORDS.test(text)) {
     const shortPreferenceReply = text.length <= 100 && hasFavoriteSignal(text);
     const continuesLyricsQuestion = [...history].reverse().slice(0, 6).some((item) => detectLyricsIntent(item.content) !== "unknown");
@@ -40,7 +43,7 @@ export function detectLyricsIntent(content: string, history: HistoryItem[] = [])
   return "unknown";
 }
 
-export function asksFavoriteSongPart(content: string, history: HistoryItem[] = []): boolean { return detectLyricsIntent(content, history) !== "unknown"; }
+export function needsMusicResearch(content: string, history: HistoryItem[] = []): boolean { return detectLyricsIntent(content, history) !== "unknown"; }
 function trimValue(value: string): string { return value.replace(/^[\s"“”'`.,:;-]+|[\s"“”'`.,:;-]+$/g, "").replace(/\s+/g, " ").trim(); }
 function splitArtist(value: string): { trackName: string; artistName?: string } {
   const separators = [...value.matchAll(/\s+(?:da|do|de|por|by)\s+/giu)]; const separator = separators.at(-1);
@@ -141,14 +144,22 @@ function found(track: LrclibTrack, intent: Exclude<LyricsIntent, "unknown">): Ly
   return { status: "found", intent, trackName: data.trackName.slice(0, 160), artistName: data.artistName.slice(0, 160), lyrics: lyrics.slice(0, 8_000), confidence: "high" };
 }
 
-export async function researchLyrics(content: string, history: HistoryItem[] = [], fetcher: typeof fetch = fetch, hints: string[] = []): Promise<LyricsResearchResult> {
+export async function researchLyrics(content: string, history: HistoryItem[] = [], fetcher: typeof fetch = fetch, hints: string[] = [], replyText?: string): Promise<LyricsResearchResult> {
   const intent = detectLyricsIntent(content, history); if (intent === "unknown") return { status: "not_requested", intent };
-  const queries = buildTrackCandidates(content, history, hints); if (!queries.length) return { status: "not_found", intent };
+  const explicit = trackQueryFromUser(content);
+  const referenced = replyText ? contextTrack(replyText) : null;
+  const queries = explicit ? [explicit] : referenced ? [referenced] : buildTrackCandidates(content, history, hints);
+  if (!queries.length) return { status: "not_found", intent };
+  if (new Set(queries.map((query) => normalizeTrackText(query.trackName))).size > 1) {
+    return { status: "ambiguous", intent, candidates: queries.map(({ trackName, artistName }) => ({ trackName, artistName: artistName ?? "" })) };
+  }
   let temporary = false; const ambiguous = new Map<string, { trackName: string; artistName: string }>();
   for (const query of queries) {
     lyricsRuntimeStatus = { configured: true, lastQueryAt: new Date().toISOString(), intent, trackName: query.trackName, artistName: query.artistName, source: query.source };
     console.debug(`[Lyrics] intent=${intent} source=${query.source} track="${query.trackName}" artist="${query.artistName ?? ""}"`);
-    const key = cacheKey(query); if (key && lyricsCache.has(key)) return lyricsCache.get(key)!;
+    const key = cacheKey(query);
+    const cached = key ? lyricsCache.get(key) : undefined;
+    if (cached) return { ...cached, intent };
     if (query.artistName) {
       const params = new URLSearchParams({ track_name: query.trackName, artist_name: query.artistName }); if (query.albumName) params.set("album_name", query.albumName); if (query.duration) params.set("duration", String(Math.round(query.duration)));
       const exact = await requestJson(`${LRCLIB_BASE_URL}/get?${params}`, fetcher); temporary ||= exact.temporary;

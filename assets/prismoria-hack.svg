@@ -1,0 +1,62 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="770" height="245" viewBox="0 0 660 210">
+  <defs>
+    <linearGradient id="panel" x1="0" y1="0" x2="1" y2="1">
+      <stop stop-color="#301B23"/><stop offset=".55" stop-color="#55232C"/><stop offset="1" stop-color="#792D3C"/>
+    </linearGradient>
+    <linearGradient id="red" x2="1" y2="1">
+      <stop stop-color="#FFF0F1"/><stop offset=".5" stop-color="#FFBCC0"/><stop offset="1" stop-color="#EF7888"/>
+    </linearGradient>
+    <radialGradient id="glow">
+      <stop stop-color="#F36D82" stop-opacity=".24"/><stop offset="1" stop-color="#F36D82" stop-opacity="0"/>
+    </radialGradient>
+    <clipPath id="panels"><rect x="12" y="10" width="636" height="126" rx="16"/></clipPath>
+    <clipPath id="loserAvatar"><circle cx="76" cy="73" r="44"/></clipPath>
+    <clipPath id="winnerAvatar"><circle cx="584" cy="73" r="44"/></clipPath>
+    <clipPath id="loserName"><rect x="142" y="30" width="140" height="40"/></clipPath>
+    <clipPath id="winnerName"><rect x="378" y="74" width="140" height="40"/></clipPath>
+    <clipPath id="footerClip"><rect x="30" y="155" width="600" height="40"/></clipPath>
+    <!-- Caveira vetorizada a partir da referência enviada. -->
+    <path id="skull" fill-rule="evenodd" d="M-1.4 -62.8L-7.8 -60.2L-65.4 -32.6L-66.8 -31.2L-67.7 -28.8L-67.7 19.8L-66.3 23.1L-64.4 25L-45.8 34L-44.8 33.3L-44.8 29.7L-44.4 28.8L-43.4 28.8L-37.8 31.4L-36.6 32.8L-36.3 45.3L-34.9 46.7L-26.2 51L-24.8 51.2L-24.1 50.5L-24.1 41.1L-22.9 38.9L-21.5 38.7L-20.1 40.6L-20.1 53.1L-19.6 54L-11.3 58.3L-10.1 58.3L-9.4 57.6L-9.4 47.2L-9 44.6L-7.8 43.2L-6.6 43.4L-5.9 44.1L-5.4 46.5L-5.4 60.2L-5 61.1L-2.8 62.3L1.2 62.8L3.8 61.6L5 60.2L5 47.4L5.4 44.6L6.4 43.4L7.8 43.4L8.7 44.8L9 57.3L9.4 58.1L10.9 58.3L18.6 54.5L19.6 53.6L19.8 40.1L20.8 38.9L22.2 38.7L23.6 40.4L23.8 50.5L24.5 51.2L25.7 51L35.6 45.8L36.1 44.8L36.1 32.8L37.1 31.6L43 28.8L43.9 28.8L44.4 29.5L44.4 33.3L45.8 34L60.2 27.1L64.4 24.8L65.6 23.6L67.5 19.4L67.5 -28.3L66.3 -31.4L64.7 -32.8L4.5 -61.6L0.9 -62.8Z M-34.7 -26.9L-32.3 -26.2L-28.6 -23.8L-24.3 -18.4L-21.7 -10.6L-21.5 -2.8L-22.7 2.8L-23.8 5.9L-27.4 11.6L-32.3 15.8L-36.1 17.2L-39.2 17.5L-42.7 16.5L-45.5 14.9L-47.9 12.7L-50 9.9L-52.9 3.1L-53.6 -1.4L-53.6 -5.9L-52.9 -10.6L-51.2 -15.6L-47.4 -21.5L-44.1 -24.5L-40.6 -26.4L-38.9 -26.9Z M34.2 -26.9L38.5 -26.9L41.8 -25.7L44.4 -24.1L47.2 -21.2L49.8 -17.5L52.4 -10.9L53.1 -6.1L53.1 -1.4L52.4 3.1L49.6 9.9L45.8 14.4L42.2 16.5L38.7 17.5L35.6 17.2L32.3 16L29.3 13.9L26.9 11.6L25 9L22.9 4.7L21 -3.1L21.2 -10.6L23.8 -18.4L27.8 -23.6L30 -25.3Z M-8.3 28.6L-7.6 26.7L-6.1 25L-1.7 22.7L0.7 22.4L5.4 24.8L7.3 26.9L7.8 29.5L6.6 30.9L5.4 31.4L3.1 31.4L1.4 30.7L-1.9 30.7L-3.3 31.4L-5.9 31.4L-7.8 30.2Z M-57.8 -9.9L-56.9 -9.9L-56.2 -9.2L-55.9 -1.2L-56.2 -0.2L-56.9 0.2L-58.3 -0.2L-63.2 -4.5L-63.2 -5.4Z M-25.5 15.3L-24.5 16L-24.1 17.7L-24.1 24.3L-24.8 25.3L-26.2 24.8L-31.9 20.1L-30.7 18.4Z M17.5 -9.2L18.2 -9.2L18.9 -8.3L18.9 -0.5L17.9 0.9L14.9 -0.7L11.8 -3.5L11.8 -4.7Z M-18.6 -9.2L-17 -8.7L-12.3 -4.7L-12.5 -3.1L-17.9 0.9L-19.1 0.2L-19.4 -7.6Z M25 15.3L30.2 18.4L31.4 20.1L26.4 24.3L24.3 25.3L23.6 24.1L23.8 16.5Z M-26 -34.2L-24.5 -33.3L-24.1 -31.4L-24.1 -25.3L-24.8 -24.5L-26.4 -25.3L-30.2 -28.1L-31.4 -29.5L-31.2 -30.7L-30 -31.9Z M56.4 -9.4L58.3 -9.2L61.1 -7.1L63 -5L61.8 -3.3L57.6 0L56.4 0L55.7 -1.2L55.7 -8.7Z M25.5 -34.2L29.5 -31.9L30.7 -30.7L30.9 -29.5L25.7 -25L24.3 -24.5L23.6 -25.3L24.1 -33.3Z M-50.5 15.1L-49.8 15.1L-44.1 19.6L-44.4 21L-49.3 24.8L-50.3 24.8L-51 23.4L-51.2 16.5Z M50 15.1L50.7 16.5L50.3 24.3L49.3 25L45.5 22.4L43.7 20.5L43.7 19.8L49.3 15.1Z M50.7 -34L51.2 -33.3L51 -25.3L50 -24.5L44.6 -28.3L44.4 -29.5L49.1 -33.5Z M-51 -34L-49.6 -33.5L-44.8 -29.5L-44.8 -28.8L-45.8 -27.6L-50.5 -24.5L-51.4 -25.5L-51.7 -32.8Z"/>
+    <g id="spark" shape-rendering="crispEdges"><path d="M4 0h4v4h4v4H8v4H4V8H0V4h4Z"/></g>
+    <g id="person"><circle cy="-6" r="6"/><path d="M-12 13v-3a12 12 0 0 1 24 0v3Z"/></g>
+  </defs>
+
+  <!-- Fundo e marca d'água central. -->
+  <rect x="12" y="150" width="636" height="50" rx="12" fill="url(#panel)"/>
+  <g clip-path="url(#panels)">
+    <rect x="12" y="10" width="636" height="190" fill="url(#panel)"/>
+    <ellipse cx="330" cy="58" rx="245" ry="145" fill="url(#glow)"/>
+    <g opacity=".12"><use xlink:href="#skull" transform="translate(330 73) scale(.88)" fill="#FFD3D8"/></g>
+    <use xlink:href="#spark" x="20" y="18" fill="#FFD3D8" opacity=".38"/>
+    <use xlink:href="#spark" x="625" y="117" fill="#FFD3D8" opacity=".5"/>
+
+    <g fill="#FFA1A9" opacity=".3" shape-rendering="crispEdges">
+      <rect x="250" y="23" width="4" height="4"/><rect x="405" y="119" width="4" height="4"/>
+    </g>
+  </g>
+  <rect x="12" y="10" width="636" height="126" rx="16" fill="none" stroke="#FFD3D8" stroke-opacity=".30"/>
+
+  <!-- Esquerda: avatar externo, nome acima do XP perdido. -->
+  <circle cx="76" cy="73" r="48" fill="#301B23" stroke="url(#red)" stroke-width="2"/>
+  <use xlink:href="#person" transform="translate(76 73) scale(2.35)" fill="#FFB9C1" opacity=".8"/>
+  
+  <g font-family="Arial, sans-serif">
+    <text x="142" y="59" font-size="23" font-weight="700" fill="#FFF0F1" clip-path="url(#loserName)">Usuário 1</text>
+    <text x="142" y="99" fill="#FF8B9A" font-size="32" font-weight="700">−120<tspan font-size="16" font-weight="700"> XP</tspan></text>
+  </g>
+
+  <!-- Direita: XP ganho acima do nome, avatar na extremidade. -->
+  <circle cx="584" cy="73" r="48" fill="#301B23" stroke="url(#red)" stroke-width="2"/>
+  <use xlink:href="#person" transform="translate(584 73) scale(2.35)" fill="#FFB9C1" opacity=".8"/>
+  
+  <g font-family="Arial, sans-serif" text-anchor="end">
+    <text x="518" y="60" fill="url(#red)" font-size="32" font-weight="700">+120<tspan fill="#FFC0C7" font-size="16" font-weight="700"> XP</tspan></text>
+    <text x="518" y="98" font-size="23" font-weight="700" fill="#FFF0F1" clip-path="url(#winnerName)">Usuário 2</text>
+  </g>
+
+  <use xlink:href="#spark" x="615" y="165" fill="#FFA1A9" opacity=".32"/>
+  <rect x="25" y="185" width="4" height="4" fill="#FFA1A9" opacity=".3"/>
+  <!-- Mensagem dinâmica do hack, fornecida pelo backend. -->
+  <rect x="12" y="150" width="636" height="50" rx="12" fill="none" stroke="#FFD3D8" stroke-opacity=".25"/>
+  <text x="330" y="181" text-anchor="middle" font-family="Arial, sans-serif" font-size="16" fill="#F7DCE0" clip-path="url(#footerClip)">Hack realizado com sucesso!</text>
+</svg>

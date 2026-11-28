@@ -11,6 +11,13 @@ import { prepareGalleryImage } from "./image.js";
 const GALLERY_COMMENT_MAX_LENGTH = 80;
 const GALLERY_LIKES_PER_PAGE = 10;
 const GALLERY_COMMENTS_PER_PAGE = 5;
+const photoAnnouncements = [
+  "postou uma nova foto na galeria. Já curtiu?",
+  "acabou de postar na galeria. Passa lá pra ver a foto!",
+  "mandou uma foto nova. Se curtir, deixa um like!",
+  "compartilhou um clique novo na galeria. Já deu uma olhada?",
+  "tem foto nova na galeria. Bora conferir?",
+];
 
 function normalizeInstagramHandle(value: string): string | null {
   const handle = value.trim().replace(/^@/, "");
@@ -201,6 +208,18 @@ export async function refreshGalleryButtons(client: Client): Promise<void> {
   console.log(`[GALERIA] Botões sincronizados em ${refreshed} publicações.`);
 }
 
+async function announceGalleryPhoto(post: Message<true>, authorId: string): Promise<void> {
+  const channelId = config.prismaAi.generalChannelId;
+  if (!channelId || channelId === post.channelId) return;
+  const channel = await post.guild.channels.fetch(channelId);
+  if (!channel?.isSendable()) return;
+  const announcement = photoAnnouncements[Math.floor(Math.random() * photoAnnouncements.length)];
+  await channel.send({
+    content: `**<@${authorId}>** ${announcement} [CLIQUE AQUI](<${post.url}>)`,
+    allowedMentions: { parse: [], users: [authorId] },
+  });
+}
+
 export async function handleGalleryMessage(message: Message): Promise<boolean> {
   if (!message.inGuild() || message.channelId !== config.galleryChannelId) return false;
   const media = message.attachments.find((attachment) => attachment.contentType?.startsWith("image/") || attachment.contentType?.startsWith("video/"));
@@ -221,6 +240,9 @@ export async function handleGalleryMessage(message: Message): Promise<boolean> {
     await createGalleryPost(post.id, message.author.id);
     await message.delete().catch(() => undefined);
     console.log(`[GALERIA] Foto publicada por ${message.author.tag} (${post.id}).`);
+    if (!isVideo) await announceGalleryPhoto(post, message.author.id).catch((error) => {
+      console.error(`[GALERIA] Falha ao anunciar a foto ${post.id} no canal geral:`, error);
+    });
   } catch (error) {
     console.error("[GALERIA] Falha ao processar imagem:", error);
     const warning = await message.reply("Não consegui processar essa mídia. Tente enviar uma imagem ou vídeo em um formato suportado e menor.").catch(() => null);

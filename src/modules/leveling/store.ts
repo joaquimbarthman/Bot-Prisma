@@ -1,11 +1,19 @@
 import { chmod, mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import path from "node:path";
+import { randomInt } from "node:crypto";
 import { createClient } from "@supabase/supabase-js";
 import { config } from "../../config.js";
 import { calculateLevel } from "./progression.js";
 
 export type LevelingSettings = { guildId: string; globalMultiplier: number; chatMultiplier: number; voiceMultiplier: number; prismaReplyBonus: number; boosterRoleId: string | null; boosterMultiplier: number; chatCooldownSeconds: number; voiceCooldownSeconds: number; announcementChannelId: string; maxLevel: number; enabled: boolean };
-export type MemberLevel = { guildId: string; userId: string; xpTotal: number; level: number; lastChatXpAt: string | null; lastVoiceXpAt: string | null; currentRewardRoleId: string | null; createdAt: string; updatedAt: string };
+export type MemberLevel = { guildId: string; userId: string; xpTotal: number; level: number; lastChatXpAt: string | null; lastVoiceXpAt: string | null; currentRewardRoleId: string | null; createdAt: string; updatedAt: string; hackReadyAt?: number; hackTargets?: string[]; antiUntil?: number; antiStack?: number };
+export type HackResult =
+  | { status: "success"; xp: number; attackerBefore: number; attackerAfter: number; targetBefore: number; targetAfter: number }
+  | { status: "cooldown"; at: number }
+  | { status: "level" | "protected" | "insufficient" | "repeat_target" };
+export type AntiResult = { status: "active" | "wait"; at: number; stack: number };
+const hourMs = 60 * 60_000;
+const protectionMs = 12 * hourMs;
 export type LevelReward = { guildId: string; level: number; roleId: string; emoji: string; title: string; shortMessage: string };
 export type BlacklistEntry = { guildId: string; type: "chat" | "voice"; targetType: "channel" | "role"; targetId: string };
 type LocalDatabase = { settings: LevelingSettings[]; members: MemberLevel[]; rewards: LevelReward[]; blacklist: BlacklistEntry[] };
@@ -48,6 +56,67 @@ export async function removeReward(guildId: string, level: number): Promise<void
 export async function awardXp(guildId: string, userId: string, amount: number, source: "chat" | "voice", maxLevel: number): Promise<{ before: MemberLevel; after: MemberLevel }> {
   if (supabase) { const { data, error } = await supabase.rpc("award_level_xp", { p_guild_id: guildId, p_user_id: userId, p_amount: amount, p_source: source, p_max_level: maxLevel }); if (error) throw new Error(`[LEVELING] Falha ao entregar XP: ${error.message}`); const row = Array.isArray(data) ? data[0] : data; const after = memberFromRow(row); return { before: { ...after, xpTotal: after.xpTotal - amount, level: Number(row.previous_level) }, after }; }
   return localMutation((db) => { const now = new Date().toISOString(); let member = db.members.find((item) => item.guildId === guildId && item.userId === userId); if (!member) { member = { guildId, userId, xpTotal: 0, level: 0, lastChatXpAt: null, lastVoiceXpAt: null, currentRewardRoleId: null, createdAt: now, updatedAt: now }; db.members.push(member); } const before = { ...member }; member.xpTotal += amount; member.level = calculateLevel(member.xpTotal, maxLevel); member[source === "chat" ? "lastChatXpAt" : "lastVoiceXpAt"] = now; member.updatedAt = now; return { before, after: { ...member } }; });
+}
+
+export async function hackXp(guildId: string, attackerId: string, targetId: string, maxLevel: number): Promise<HackResult> {
+  if (attackerId === targetId) throw new Error("Alvo de hack inválido.");
+  const rolled = randomInt(60, 121);
+  if (supabase) {
+    const { data, error } = await supabase.rpc("hack_level_xp", { p_guild_id: guildId, p_attacker_id: attackerId, p_target_id: targetId, p_amount: rolled, p_max_level: maxLevel });
+    if (error) throw new Error(`[LEVELING] Falha ao transferir XP: ${error.message}`);
+    return data as HackResult;
+  }
+  return localMutation((db): HackResult => {
+    const now = Date.now();
+    const attacker = db.members.find((member) => member.guildId === guildId && member.userId === attackerId);
+    if (!attacker || attacker.level <= 5) return { status: "level" };
+    if ((attacker.hackReadyAt ?? 0) > now) return { status: "cooldown", at: attacker.hackReadyAt! };
+    const previousTargets = attacker.hackTargets ?? [];
+    if (previousTargets.includes(targetId)) return { status: "repeat_target" };
+    const target = db.members.find((member) => member.guildId === guildId && member.userId === targetId);
+    if (target && (target.antiUntil ?? 0) > now) return { status: "protected" };
+    if (!target || target.xpTotal < 60) return { status: "insufficient" };
+    const xp = Math.min(rolled, target.xpTotal);
+    const attackerBefore = attacker.level;
+    const targetBefore = target.level;
+    const targets = [...previousTargets, targetId];
+    const batchComplete = targets.length >= 3;
+    attacker.hackTargets = batchComplete ? [] : targets;
+    attacker.hackReadyAt = batchComplete ? now + protectionMs : undefined;
+    attacker.xpTotal += xp;
+    target.xpTotal -= xp;
+    for (const member of [attacker, target]) {
+      member.level = calculateLevel(member.xpTotal, maxLevel);
+      member.updatedAt = new Date(now).toISOString();
+    }
+    return { status: "success", xp, attackerBefore, attackerAfter: attacker.level, targetBefore, targetAfter: target.level };
+  });
+}
+
+export async function activateAnti(guildId: string, userId: string): Promise<AntiResult> {
+  if (supabase) {
+    const { data, error } = await supabase.rpc("activate_level_anti", { p_guild_id: guildId, p_user_id: userId });
+    if (error) throw new Error(`[LEVELING] Falha ao ativar proteção: ${error.message}`);
+    return data as AntiResult;
+  }
+  return localMutation((db): AntiResult => {
+    const now = Date.now();
+    const timestamp = new Date(now).toISOString();
+    let member = db.members.find((item) => item.guildId === guildId && item.userId === userId);
+    if (!member) {
+      member = { guildId, userId, xpTotal: 0, level: 0, lastChatXpAt: null, lastVoiceXpAt: null, currentRewardRoleId: null, createdAt: timestamp, updatedAt: timestamp };
+      db.members.push(member);
+    }
+    const until = member.antiUntil ?? 0;
+    const stack = member.antiStack ?? 0;
+    if (until > now) {
+      const nextAt = until - (stack < 3 ? stack * 2 * hourMs : 0);
+      if (now < nextAt) return { status: "wait", at: nextAt, stack };
+    }
+    member.antiStack = until > now ? stack + 1 : 1;
+    member.antiUntil = Math.max(now, until) + protectionMs;
+    return { status: "active", at: member.antiUntil, stack: member.antiStack };
+  });
 }
 export async function setCurrentRewardRole(guildId: string, userId: string, roleId: string | null): Promise<void> { if (supabase) { const { error } = await supabase.from("member_levels").update({ current_reward_role_id: roleId }).match({ guild_id: guildId, user_id: userId }); if (error) throw new Error(error.message); return; } await localMutation((db) => { const member = db.members.find((item) => item.guildId === guildId && item.userId === userId); if (member) member.currentRewardRoleId = roleId; }); }
 export async function removeMemberLevel(guildId: string, userId: string): Promise<void> { if (supabase) { const { error } = await supabase.from("member_levels").delete().match({ guild_id: guildId, user_id: userId }); if (error) throw new Error(`[LEVELING] Falha ao excluir dados do membro: ${error.message}`); return; } await localMutation((db) => { db.members = db.members.filter((item) => item.guildId !== guildId || item.userId !== userId); }); }

@@ -1,4 +1,5 @@
 import sharp from "sharp";
+import { readFile } from "node:fs/promises";
 import type { GuildMember } from "discord.js";
 import type { LevelReward } from "./store.js";
 
@@ -32,6 +33,29 @@ async function imageDataUrl(url: string): Promise<string> {
   if (!response.ok) throw new Error(`Falha ao baixar imagem do card de nível (${response.status}).`);
   const contentType = response.headers.get("content-type")?.split(";", 1)[0] || "image/png";
   return `data:${contentType};base64,${Buffer.from(await response.arrayBuffer()).toString("base64")}`;
+}
+
+export async function generateHackCard(attacker: GuildMember, target: GuildMember, xp: number, footer: string): Promise<Buffer> {
+  const [template, targetAvatar, attackerAvatar] = await Promise.all([
+    readFile("assets/prismoria-hack.svg", "utf8"),
+    imageDataUrl(target.displayAvatarURL({ extension: "png", size: 128 })).catch(() => ""),
+    imageDataUrl(attacker.displayAvatarURL({ extension: "png", size: 128 })).catch(() => ""),
+  ]);
+  const avatar = (data: string, x: number, clip: string) => data
+    ? `<image x="${x}" y="29" width="88" height="88" clip-path="url(#${clip})" xlink:href="${escapeXml(data)}"/>`
+    : "";
+  const labels = new Map([
+    ["Usuário 1", escapeXml(compact(target.user.username, 16))],
+    ["Usuário 2", escapeXml(compact(attacker.user.username, 16))],
+    ["−120", `−${xp}`],
+    ["+120", `+${xp}`],
+    ["Hack realizado com sucesso!", escapeXml(footer)],
+  ]);
+  const svg = template
+    .replace(/Usuário [12]|[−+]120|Hack realizado com sucesso!/gu, (label) => labels.get(label) ?? label)
+    .replace(/<use xlink:href="#person" transform="translate\((76|584) 73\)[^>]+\/>/g, (placeholder, x: string) =>
+      x === "76" ? avatar(targetAvatar, 32, "loserAvatar") || placeholder : avatar(attackerAvatar, 540, "winnerAvatar") || placeholder);
+  return sharp(Buffer.from(svg), { density: 144 }).png().toBuffer();
 }
 
 export function levelUpCardSvg(values: {

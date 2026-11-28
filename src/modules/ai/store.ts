@@ -24,10 +24,10 @@ import { decideMemoryPersistence, planMemoryCleanup } from "./memory-policy.js";
 
 export type { PrismaMood, PrismaRelationship, PrismaStateUpdate, PrismaTemperament, PrismaUserState } from "./state.js";
 
-export type UserSettings = { nickname: string; aboutMe: string; birthday: string; allowMentions: boolean; memoryEnabled: boolean; spontaneousInteractions: boolean };
+export type UserSettings = { nickname: string; displayName?: string; pronoun?: "ele" | "ela" | "elu" | null; aboutMe: string; birthday: string; allowMentions: boolean; memoryEnabled: boolean; spontaneousInteractions: boolean; activityComments?: boolean; topicFollowUps?: boolean; publicBirthday?: boolean };
 export type HistoryItem = { discordId: string; channelId: string; role: "user" | "assistant"; content: string; createdAt: string };
 export type PrismaProfile = { userId: string; displayName: string | null; profileSummary: string | null; communicationStyle: string | null; interests: string[]; knownPreferences: string[] };
-export type PrismaMemory = { id?: number; userId: string; memoryType: string; content: string; importance: number; confidence: number; sourceMessageId?: string | null; memoryKey?: string; occurrenceCount?: number; lastSeenAt?: string; status?: "active" | "superseded" | "forgotten"; supersededBy?: number | null; validUntil?: string | null; lastConfirmedAt?: string };
+export type PrismaMemory = { id?: number; userId: string; memoryType: string; content: string; importance: number; confidence: number; sourceSummaryDate?: string; sourceMessageId?: string | null; memoryKey?: string; occurrenceCount?: number; lastSeenAt?: string; status?: "active" | "superseded" | "forgotten"; supersededBy?: number | null; validUntil?: string | null; lastConfirmedAt?: string };
 export type PrismaMessage = { messageId: string; guildId: string; channelId: string; userId: string; content: string; authorIsPrisma: boolean; replyToMessageId?: string | null; createdAt: string };
 export type PrismaDailySummary = { userId: string; summaryDate: string; summary: string; updatedAt?: string };
 export type PrismaPeriodSummary = { userId: string; periodType: "weekly" | "monthly"; periodStart: string; periodEnd: string; summary: string; updatedAt?: string };
@@ -36,7 +36,7 @@ export type PrismaDailySummaryJob = { userId: string; summaryDate: string; statu
 export type UsageItem = { discordId: string; model: string; inputTokens: number; outputTokens: number; totalTokens: number; estimatedCostUsd: number; estimatedCostBrl: number; createdAt: string };
 export type PrismaOperatorRule = { id?: number; ownerId: string; rule: string; createdAt: string };
 export type PrismaSelfLearning = { id?: number; learningKey: string; category: string; insight: string; confidence: number; evidenceCount: number; status: "candidate" | "active" | "inactive" | "archived" | "rejected"; uniqueUsers?: number; differentDays?: number; lastObservedAt?: string; updatedAt?: string; evidenceKeys?: string[] };
-type SpontaneousEvent = { discordId: string; createdAt: string; interactionType?: "spontaneous" | "absence" };
+type SpontaneousEvent = { discordId: string; createdAt: string; interactionType?: "spontaneous" | "absence" | "birthday" };
 type Database = {
   settings: Record<string, UserSettings>;
   relationships: Record<string, PrismaRelationship>;
@@ -55,7 +55,7 @@ type Database = {
   dailySummaryJobs?: PrismaDailySummaryJob[];
 };
 
-const defaults: UserSettings = { nickname: "", aboutMe: "", birthday: "", allowMentions: true, memoryEnabled: true, spontaneousInteractions: false };
+const defaults: UserSettings = { nickname: "", aboutMe: "", birthday: "", allowMentions: true, memoryEnabled: true, spontaneousInteractions: true, activityComments: true, topicFollowUps: true, publicBirthday: true };
 const privacySafeDefaults: UserSettings = { nickname: "", aboutMe: "", birthday: "", allowMentions: false, memoryEnabled: false, spontaneousInteractions: false };
 const file = path.resolve(config.dataDir, "ai-module.json");
 const supabase = config.supabaseUrl && config.supabaseSecretKey
@@ -83,11 +83,16 @@ function booleanOrDefault(value: unknown, fallback: boolean): boolean {
 function normalizeSettings(value: Partial<UserSettings>): UserSettings {
   return {
     nickname: sanitizeNickname(value.nickname),
+    displayName: sanitizeNickname(value.displayName) || undefined,
+    pronoun: value.pronoun === "ele" || value.pronoun === "ela" || value.pronoun === "elu" ? value.pronoun : null,
     aboutMe: safeAboutMe(value.aboutMe) ?? "",
     birthday: typeof value.birthday === "string" && /^(0[1-9]|[12][0-9]|3[01])\/(0[1-9]|1[0-2])$/.test(value.birthday) ? value.birthday : "",
     allowMentions: booleanOrDefault(value.allowMentions, defaults.allowMentions),
     memoryEnabled: booleanOrDefault(value.memoryEnabled, defaults.memoryEnabled),
     spontaneousInteractions: booleanOrDefault(value.spontaneousInteractions, defaults.spontaneousInteractions),
+    activityComments: value.activityComments ?? defaults.activityComments,
+    topicFollowUps: value.topicFollowUps ?? defaults.topicFollowUps,
+    publicBirthday: value.publicBirthday ?? defaults.publicBirthday,
   };
 }
 
@@ -95,11 +100,16 @@ function fromSettings(row: Record<string, unknown> | null): UserSettings {
   if (!row) return { ...defaults };
   return normalizeSettings({
     nickname: row.nickname as string,
+    displayName: row.display_name as string,
+    pronoun: row.pronoun as UserSettings["pronoun"],
     aboutMe: row.about_me as string,
     birthday: row.birthday as string,
     allowMentions: row.allow_mentions as boolean,
     memoryEnabled: row.memory_enabled as boolean,
     spontaneousInteractions: row.spontaneous_interactions as boolean,
+    activityComments: row.activity_comments as UserSettings["activityComments"],
+    topicFollowUps: row.topic_follow_ups as UserSettings["topicFollowUps"],
+    publicBirthday: row.public_birthday as UserSettings["publicBirthday"],
   });
 }
 
@@ -276,7 +286,7 @@ export async function getRelevantPrismaMemories(userId: string, limit = 8, curre
   if (supabase) {
     const { data, error } = await supabase.from("prisma_memories").select("*").eq("user_id", userId).eq("status", "active").or(`valid_until.is.null,valid_until.gt.${new Date().toISOString()}`).order("importance", { ascending: false }).order("updated_at", { ascending: false }).limit(Math.max(30, limit * 4));
     if (error) { remoteFailure("ler memórias", error.message); return []; }
-    return (data ?? []).map(row => ({ id: row.id, userId, memoryType: row.memory_type, content: row.content, importance: score(row.importance, 50), confidence: score(row.confidence, 60), sourceMessageId: row.source_message_id, memoryKey: row.memory_key, occurrenceCount: Number(row.occurrence_count) || 1, lastSeenAt: row.last_seen_at, status: row.status, supersededBy: row.superseded_by, validUntil: row.valid_until, lastConfirmedAt: row.last_confirmed_at })).sort((a, b) => rank(b) - rank(a)).slice(0, limit);
+    return (data ?? []).map(row => ({ id: row.id, userId, memoryType: row.memory_type, content: row.content, importance: score(row.importance, 50), confidence: score(row.confidence, 60), sourceSummaryDate: row.source_summary_date ?? undefined, sourceMessageId: row.source_message_id, memoryKey: row.memory_key, occurrenceCount: Number(row.occurrence_count) || 1, lastSeenAt: row.last_seen_at, status: row.status, supersededBy: row.superseded_by, validUntil: row.valid_until, lastConfirmedAt: row.last_confirmed_at })).sort((a, b) => rank(b) - rank(a)).slice(0, limit);
   }
   return withLocal(db => (db.memories ?? []).filter(memory => memory.userId === userId && (memory.status ?? "active") === "active" && (!memory.validUntil || Date.parse(memory.validUntil) > Date.now())).sort((a,b) => rank(b) - rank(a)).slice(0, limit));
 }
@@ -417,6 +427,39 @@ export async function deletePrismaUserData(userId: string, scope: "history" | "m
   }, true);
 }
 
+export async function forgetPrismaTopic(userId: string, subject: string): Promise<boolean> {
+  const term = subject.trim();
+  if (term.length < 3 || term.length > 100) return false;
+  let removed = false;
+  if (supabase) {
+    const literal = `%${term.replace(/[\\%_*]/g, "\\$&")}%`;
+    for (const [table, column] of [
+      ["prisma_memories", "content"], ["prisma_messages", "content"],
+      ["prisma_daily_summaries", "summary"], ["prisma_period_summaries", "summary"],
+      ["prisma_user_profiles", "profile_summary"],
+    ]) {
+      const { error, count } = await supabase.from(table).delete({ count: "exact" }).eq("user_id", userId).ilike(column, literal);
+      if (error) throw new Error("Não foi possível concluir a exclusão do assunto.", { cause: error });
+      removed ||= (count ?? 0) > 0;
+    }
+  }
+  return withLocal((db) => {
+    const matches = (value?: string | null) => value?.toLocaleLowerCase("pt-BR").includes(term.toLocaleLowerCase("pt-BR")) === true;
+    const keep = (owner: string, value?: string | null) => {
+      const drop = owner === userId && matches(value);
+      removed ||= drop;
+      return !drop;
+    };
+    db.history = db.history.filter((item) => keep(item.discordId, item.content));
+    db.prismaMessages = db.prismaMessages?.filter((item) => keep(item.userId, item.content));
+    db.memories = db.memories?.filter((item) => keep(item.userId, item.content));
+    db.dailySummaries = db.dailySummaries?.filter((item) => keep(item.userId, item.summary));
+    db.periodSummaries = db.periodSummaries?.filter((item) => keep(item.userId, item.summary));
+    if (db.profiles?.[userId] && !keep(userId, db.profiles[userId].profileSummary)) delete db.profiles[userId];
+    return removed;
+  }, true);
+}
+
 export async function getEmotionalState(userId: string, now = new Date()): Promise<PrismaEmotionalState> {
   if (supabase) {
     const { data, error } = await supabase.from("prisma_emotional_states").select("*").eq("user_id", userId).maybeSingle();
@@ -546,6 +589,11 @@ export async function saveDailySummaryAndDeleteMessages(batch: PrismaDailyBatch,
     const job = (db.dailySummaryJobs ?? []).find((item) => item.userId === batch.userId && item.summaryDate === batch.summaryDate);
     if (job) Object.assign(job, { status: "completed", completedAt: now, messageCount: batch.messages.length, error: undefined });
     const ids = new Set(messageIds);
+    for (const memory of db.memories ?? []) {
+      if (memory.userId === batch.userId && memory.sourceMessageId && ids.has(memory.sourceMessageId)) {
+        memory.sourceSummaryDate = batch.summaryDate;
+      }
+    }
     db.prismaMessages = (db.prismaMessages ?? []).filter((message) => !ids.has(message.messageId));
     return true;
   }, true);
@@ -567,6 +615,15 @@ export async function recentDailySummaries(userId: string, limit = 7): Promise<P
     ...(db.dailySummaries ?? []).filter((item) => item.userId === userId),
     ...(db.periodSummaries ?? []).filter((item) => item.userId === userId).map((item) => ({ userId: item.userId, summaryDate: item.periodEnd, summary: `Resumo ${item.periodType === "monthly" ? "mensal" : "semanal"}: ${item.summary}`, updatedAt: item.updatedAt })),
   ].sort((a, b) => b.summaryDate.localeCompare(a.summaryDate)).slice(0, limit));
+}
+
+export async function dailySummariesByDate(userId: string, dates: string[]): Promise<PrismaDailySummary[]> {
+  if (!dates.length) return [];
+  if (!supabase) return withLocal((db) => (db.dailySummaries ?? []).filter((item) => item.userId === userId && dates.includes(item.summaryDate)));
+  const { data, error } = await supabase.from("prisma_daily_summaries").select("user_id,summary_date,summary,updated_at")
+    .eq("user_id", userId).in("summary_date", dates);
+  if (error) { remoteFailure("ler resumos ligados às memórias", error.message); return []; }
+  return (data ?? []).map((row) => ({ userId: row.user_id, summaryDate: row.summary_date, summary: row.summary, updatedAt: row.updated_at }));
 }
 
 const selfLearningCategories = new Set(["conversation_style", "language_pattern", "tone_strategy", "interaction_pattern", "response_strategy", "recurring_topic", "topic_affinity", "self_correction"]);
@@ -858,7 +915,14 @@ export async function updateSettings(id: string, patch: Partial<UserSettings>): 
     const { data, error: readError } = await supabase.from("user_settings").select("*").eq("discord_id", id).maybeSingle();
     if (readError) { remoteFailure("ler preferências para atualização", readError.message); throw new Error("Não foi possível salvar sua preferência agora."); }
     const result = normalizeSettings({ ...fromSettings(data), ...patch });
-    const { error } = await supabase.from("user_settings").upsert(toSettings(id, result), { onConflict: "discord_id" });
+    const profilePatch = {
+      ...(patch.displayName !== undefined ? { display_name: result.displayName ?? null } : {}),
+      ...(patch.pronoun !== undefined ? { pronoun: result.pronoun } : {}),
+      ...(patch.activityComments !== undefined ? { activity_comments: result.activityComments } : {}),
+      ...(patch.topicFollowUps !== undefined ? { topic_follow_ups: result.topicFollowUps } : {}),
+      ...(patch.publicBirthday !== undefined ? { public_birthday: result.publicBirthday } : {}),
+    };
+    const { error } = await supabase.from("user_settings").upsert({ ...toSettings(id, result), ...profilePatch }, { onConflict: "discord_id" });
     if (error) {
       remoteFailure("salvar preferências", error.message);
       if (/user_settings_about_me_length/i.test(error.message)) throw new Error("O limite de about_me no Supabase está desatualizado. Aplique a migração 20260822_k_fix_about_me_length.sql.");
@@ -1161,7 +1225,10 @@ async function addSocialEvent(id: string, interactionType: "spontaneous" | "abse
   const createdAt = new Date().toISOString();
   if (supabase) {
     const { error } = await supabase.from("ai_events").insert({ discord_id: id, interaction_type: interactionType, created_at: createdAt });
-    if (error) remoteFailure("salvar evento espontâneo", error.message);
+    if (error) {
+      remoteFailure("salvar evento espontâneo", error.message);
+      throw new Error("Não foi possível registrar a iniciativa.", { cause: error });
+    }
     return;
   }
   await withLocal((db) => { db.spontaneous.push({ discordId: id, createdAt, interactionType }); }, true);
@@ -1186,66 +1253,27 @@ export async function cleanupExpired(): Promise<void> {
   const forgottenCutoff = new Date(Date.now() - 180 * 24 * 60 * 60_000).toISOString();
   const supersededCutoff = new Date(Date.now() - 365 * 24 * 60 * 60_000).toISOString();
   if (supabase) {
-    const { error: retentionError } = await supabase.rpc("enforce_prisma_retention", { p_now: new Date().toISOString() });
-    if (retentionError && !/enforce_prisma_retention|schema cache|function .*does not exist/i.test(retentionError.message)) remoteFailure("aplicar retenção", retentionError.message);
-    if (retentionError) {
-      const { error: consolidationError } = await supabase.rpc("consolidate_prisma_summaries", { p_daily_before: dailyCutoff, p_weekly_before: weeklyCutoff });
-      if (consolidationError) remoteFailure("consolidar resumos por período", consolidationError.message);
-      const results = await Promise.all([
-        supabase.from("ai_events").delete().lt("created_at", socialEventCutoff),
-        supabase.from("ai_usage").delete().lt("created_at", usageCutoff),
-        supabase.from("prisma_period_summaries").delete().lt("period_end", monthlyCutoff),
-        supabase.from("prisma_memories").update({ status: "forgotten", updated_at: new Date().toISOString() }).eq("status", "active").not("valid_until", "is", null).lte("valid_until", new Date().toISOString()),
-        supabase.from("prisma_memories").delete().eq("status", "forgotten").lt("updated_at", forgottenCutoff),
-        supabase.from("prisma_memories").delete().eq("status", "superseded").lt("updated_at", supersededCutoff),
-      ]);
-      const error = results.find((result) => result.error)?.error;
-      if (error) remoteFailure("limpeza automática", error.message);
-    }
+    const results = await Promise.all([
+      supabase.from("prisma_messages").delete().lt("created_at", historyCutoff),
+      supabase.from("ai_events").delete().lt("created_at", socialEventCutoff),
+      supabase.from("ai_usage").delete().lt("created_at", usageCutoff),
+      supabase.from("prisma_daily_summaries").delete().lt("summary_date", dailyCutoff),
+      supabase.from("prisma_period_summaries").delete().eq("period_type", "weekly").lt("period_end", weeklyCutoff),
+      supabase.from("prisma_period_summaries").delete().eq("period_type", "monthly").lt("period_end", monthlyCutoff),
+      supabase.from("prisma_memories").update({ status: "forgotten", updated_at: new Date().toISOString() }).eq("status", "active").not("valid_until", "is", null).lte("valid_until", new Date().toISOString()),
+      supabase.from("prisma_memories").delete().eq("status", "forgotten").lt("updated_at", forgottenCutoff),
+      supabase.from("prisma_memories").delete().eq("status", "superseded").lt("updated_at", supersededCutoff),
+    ]);
+    for (const { error } of results) if (error) remoteFailure("limpeza automática", error.message);
     return;
   }
   await withLocal((db) => {
-    const oldDaily = (db.dailySummaries ?? []).filter((item) => item.summaryDate < dailyCutoff);
-    const periods = db.periodSummaries ??= [];
-    const groups = new Map<string, PrismaDailySummary[]>();
-    for (const item of oldDaily) {
-      const date = new Date(`${item.summaryDate}T00:00:00.000Z`);
-      const day = date.getUTCDay() || 7;
-      date.setUTCDate(date.getUTCDate() - day + 1);
-      const weekStart = date.toISOString().slice(0, 10);
-      const key = `${item.userId}:${weekStart}`;
-      groups.set(key, [...(groups.get(key) ?? []), item]);
-    }
-    for (const [key, items] of groups) {
-      const [userId, weekStart] = key.split(":");
-      const end = new Date(`${weekStart}T00:00:00.000Z`); end.setUTCDate(end.getUTCDate() + 6);
-      const summary = items.sort((a, b) => a.summaryDate.localeCompare(b.summaryDate)).map((item) => `${item.summaryDate}: ${item.summary}`).join("\n").slice(0, 4_000);
-      const periodEnd = end.toISOString().slice(0, 10);
-      const current = periods.find((item) => item.userId === userId && item.periodType === "weekly" && item.periodStart === weekStart);
-      if (current) Object.assign(current, { summary: `${current.summary}\n${summary}`.slice(0, 4_000), periodEnd, updatedAt: new Date().toISOString() });
-      else periods.push({ userId, periodType: "weekly", periodStart: weekStart, periodEnd, summary, updatedAt: new Date().toISOString() });
-    }
-    const oldWeekly = periods.filter((item) => item.periodType === "weekly" && item.periodEnd < weeklyCutoff);
-    const monthlyGroups = new Map<string, PrismaPeriodSummary[]>();
-    for (const item of oldWeekly) {
-      const monthStart = `${item.periodStart.slice(0, 7)}-01`;
-      const key = `${item.userId}:${monthStart}`;
-      monthlyGroups.set(key, [...(monthlyGroups.get(key) ?? []), item]);
-    }
-    for (const [key, items] of monthlyGroups) {
-      const [userId, periodStart] = key.split(":");
-      const end = new Date(`${periodStart}T00:00:00.000Z`); end.setUTCMonth(end.getUTCMonth() + 1); end.setUTCDate(0);
-      const periodEnd = end.toISOString().slice(0, 10);
-      const summary = items.sort((a, b) => a.periodStart.localeCompare(b.periodStart)).map((item) => `${item.periodStart}: ${item.summary}`).join("\n").slice(0, 8_000);
-      const current = periods.find((item) => item.userId === userId && item.periodType === "monthly" && item.periodStart === periodStart);
-      if (current) Object.assign(current, { summary: `${current.summary}\n${summary}`.slice(0, 8_000), periodEnd, updatedAt: new Date().toISOString() });
-      else periods.push({ userId, periodType: "monthly", periodStart, periodEnd, summary, updatedAt: new Date().toISOString() });
-    }
+    db.prismaMessages = (db.prismaMessages ?? []).filter((item) => item.createdAt >= historyCutoff);
     db.history = db.history.filter((item) => item.createdAt >= historyCutoff);
     db.spontaneous = db.spontaneous.filter((item) => item.createdAt >= socialEventCutoff);
     db.usage = db.usage.filter((item) => item.createdAt >= usageCutoff);
     db.dailySummaries = (db.dailySummaries ?? []).filter((item) => item.summaryDate >= dailyCutoff);
-    db.periodSummaries = periods.filter((item) => item.periodType === "monthly" ? item.periodEnd >= monthlyCutoff : item.periodEnd >= weeklyCutoff);
+    db.periodSummaries = (db.periodSummaries ?? []).filter((item) => item.periodType === "monthly" ? item.periodEnd >= monthlyCutoff : item.periodEnd >= weeklyCutoff);
     for (const memory of db.memories ?? []) if ((memory.status ?? "active") === "active" && memory.validUntil && Date.parse(memory.validUntil) <= Date.now()) { memory.status = "forgotten"; memory.lastSeenAt = new Date().toISOString(); }
     db.memories = (db.memories ?? []).filter((memory) => {
       if (memory.status === "forgotten") { const seen = Date.parse(memory.lastSeenAt ?? memory.lastConfirmedAt ?? ""); return !Number.isFinite(seen) || seen >= Date.parse(forgottenCutoff); }
@@ -1256,13 +1284,18 @@ export async function cleanupExpired(): Promise<void> {
 }
 
 export async function claimBirthdayGreetings(date: string, dayMonth: string): Promise<string[]> {
-  if (!supabase) return [];
-  const { data, error } = await supabase.from("user_settings").select("discord_id").eq("birthday", dayMonth).or(`birthday_greeted_on.is.null,birthday_greeted_on.neq.${date}`);
+  if (!supabase) return withLocal((db) => {
+    const claimed = Object.entries(db.settings).filter(([id, settings]) => settings.publicBirthday && settings.birthday === dayMonth
+      && !db.spontaneous.some((event) => event.discordId === id && event.interactionType === "birthday" && event.createdAt.startsWith(date)));
+    for (const [id] of claimed) db.spontaneous.push({ discordId: id, interactionType: "birthday", createdAt: `${date}T12:00:00.000Z` });
+    return claimed.map(([id]) => id);
+  }, true);
+  const { data, error } = await supabase.from("user_settings").select("discord_id").eq("public_birthday", true).eq("birthday", dayMonth).or(`birthday_greeted_on.is.null,birthday_greeted_on.neq.${date}`);
   if (error) { remoteFailure("listar anivers?rios", error.message); return []; }
   const claimed: string[] = [];
   for (const row of data ?? []) {
     const { data: updated, error: claimError } = await supabase.from("user_settings")
-      .update({ birthday_greeted_on: date }).eq("discord_id", row.discord_id).eq("birthday", dayMonth)
+      .update({ birthday_greeted_on: date }).eq("discord_id", row.discord_id).eq("birthday", dayMonth).eq("public_birthday", true)
       .or(`birthday_greeted_on.is.null,birthday_greeted_on.neq.${date}`).select("discord_id");
     if (claimError) remoteFailure("reservar sauda??o de anivers?rio", claimError.message);
     if (updated?.length) claimed.push(row.discord_id);

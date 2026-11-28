@@ -2,8 +2,8 @@ import { AttachmentBuilder, ComponentType, SeparatorSpacingSize, type APIContain
 import { config } from "../../config.js";
 import { calculateLevel, calculateXpAward, getTotalXpRequired } from "./progression.js";
 import { clearLevelBenefitPermissions, syncLevelBenefitPermissions } from "./permissions.js";
-import { generateLevelUpCard, generateRankCard, generateTop10Card } from "./card.js";
-import { addBlacklist, awardXp, getAllMemberLevels, getBlacklist, getLeaderboard, getMemberLevel, getRankPosition, getRewards, getSettings, removeBlacklist, removeMemberLevel, removeReward, setCurrentRewardRole, setReward, type LevelReward } from "./store.js";
+import { generateHackCard, generateLevelUpCard, generateRankCard, generateTop10Card } from "./card.js";
+import { activateAnti, addBlacklist, awardXp, getAllMemberLevels, getBlacklist, getLeaderboard, getMemberLevel, getRankPosition, getRewards, getSettings, hackXp, removeBlacklist, removeMemberLevel, removeReward, setCurrentRewardRole, setReward, type LevelReward } from "./store.js";
 
 const chatCooldowns = new Map<string, number>();
 const voiceEligibleSince = new Map<string, number>();
@@ -208,6 +208,13 @@ export async function awardPrismaReplyBonus(message: Message): Promise<boolean> 
   return true;
 }
 
+export async function awardBumpXp(member: GuildMember, amount: number): Promise<void> {
+  const settings = await getSettings(member.guild.id);
+  const result = await awardXp(member.guild.id, member.id, amount, "chat", settings.maxLevel);
+  await processLevelChange(member, result.before.level, result.after.level, settings.announcementChannelId)
+    .catch((error) => console.error(`[LEVELING] XP do bump entregue, mas houve uma falha ao processar a subida de nível de ${member.id}:`, error));
+}
+
 async function processVoiceGuild(guild: Guild): Promise<void> {
   if (voiceGuildsProcessing.has(guild.id)) return;
   voiceGuildsProcessing.add(guild.id);
@@ -264,8 +271,103 @@ export async function handleLevelingVoiceState(oldState: VoiceState, newState: V
 function parseTarget(message: Message): { targetType: "channel" | "role"; targetId: string } | null { const channel = message.mentions.channels.first(); if (channel) return { targetType: "channel", targetId: channel.id }; const role = message.mentions.roles.first(); return role ? { targetType: "role", targetId: role.id } : null; }
 function staff(message: Message): boolean { return !!message.member?.roles.cache.has(config.leveling.staffRoleId); }
 
+const hackLines = [
+  "Eu só precisei de uma brecha.",
+  "Tem certeza de que esse XP era seu?",
+  "Da próxima vez, troque a senha do cofre.",
+  "O sistema piscou. Eu aproveitei.",
+  "Seu esforço. Meu lucro.",
+  "Você acumulou. Eu recolhi.",
+  "Obrigada pela contribuição involuntária.",
+  "Não foi sorte. Foi competência.",
+  "Seu XP encontrou um dono melhor.",
+  "Nada pessoal. Ou talvez seja.",
+  "Você nem me viu chegar.",
+  "Foi quase difícil. Quase.",
+  "Que pena. Você estava indo tão bem.",
+  "Considero isso uma taxa de distração.",
+  "O crime perfeito não deixa notificações. Ops.",
+  "A confiança é uma vulnerabilidade.",
+  "Continue acumulando. Eu volto depois.",
+  "Você chama de roubo. Eu chamo de talento.",
+  "Chora baixo, estou contando meu XP.",
+  "Beijinhos da Sombra.",
+];
+
+const relativeTime = (at: number) => `<t:${Math.floor(at / 1000)}:R>`;
+
+function deleteGameMessageAfterTenSeconds(message: Message): void {
+  setTimeout(() => void message.delete().catch(() => undefined), 10_000).unref();
+}
+
+async function sendGameFeedback(message: Message<true>, content: string): Promise<void> {
+  const sent = await message.reply({ content, allowedMentions: { parse: [], repliedUser: false } });
+  deleteGameMessageAfterTenSeconds(sent);
+  deleteGameMessageAfterTenSeconds(message);
+}
+
+async function handleHackGame(message: Message<true>, command: "!hack" | "!anti"): Promise<void> {
+  const member = message.member;
+  if (!member) return;
+  const { settings } = await guildConfig(message.guildId);
+  if (!settings.enabled) {
+    await sendGameFeedback(message, "O jogo de XP está desativado neste servidor.");
+    return;
+  }
+  if (command === "!anti") {
+    const anti = await activateAnti(message.guildId, member.id);
+    const next = anti.stack === 3 ? "Seu próximo ciclo abre" : "Você pode reforçar a proteção";
+    const feedback = anti.status === "active"
+      ? `Antivírus ativo até ${relativeTime(anti.at)}. Proteção ${anti.stack}/3.`
+      : `Seu antivírus ainda está ativo. ${next} ${relativeTime(anti.at)}.`;
+    await sendGameFeedback(message, feedback);
+    return;
+  }
+
+  const targetId = /^!hack\s+<@!?(\d+)>$/iu.exec(message.content.trim())?.[1];
+  const target = targetId && targetId !== member.id ? await message.guild.members.fetch(targetId).catch(() => null) : null;
+  if (!target || target.user.bot) {
+    await sendGameFeedback(message, "Use `!hack @usuario` mencionando outro membro do servidor.");
+    return;
+  }
+  const result = await hackXp(message.guildId, member.id, target.id, settings.maxLevel);
+  if (result.status === "protected") {
+    await sendGameFeedback(message, "A Prisma não conseguiu hackear essa pessoa porque ela está protegida.");
+    return;
+  }
+  if (result.status !== "success") {
+    const feedback = result.status === "cooldown" ? `Você pode usar \`!hack\` de novo ${relativeTime(result.at)}.`
+      : result.status === "level" ? "Você precisa chegar ao nível 6 para usar `!hack`."
+        : result.status === "repeat_target" ? "Você já hackeou essa pessoa neste ciclo. Escolha outro alvo."
+        : "Essa pessoa não tem XP suficiente para ser hackeada.";
+    await sendGameFeedback(message, feedback);
+    return;
+  }
+  const xp = result.xp;
+  const line = hackLines[Math.floor(Math.random() * hackLines.length)];
+  const card = await generateHackCard(member, target, xp, line).catch((error) => {
+    console.error("[LEVELING] Falha ao gerar card de hack:", error);
+    return null;
+  });
+  await Promise.allSettled([
+    message.reply({
+      content: `<@${target.id}> foi hackeado com sucesso!`,
+      files: card ? [new AttachmentBuilder(card, { name: "prismoria-hack.png" })] : [],
+      allowedMentions: { parse: [], users: [target.id], repliedUser: false },
+    }),
+    processLevelChange(member, result.attackerBefore, result.attackerAfter, settings.announcementChannelId),
+    result.targetBefore !== result.targetAfter
+      ? getRewards(message.guildId).then((rewards) => syncReward(target, rewards, result.targetAfter))
+      : undefined,
+  ]);
+}
+
 async function handlePrefixCommand(message: Message): Promise<boolean> {
   const input = message.content.trim(); const command = input.split(/\s+/, 1)[0]?.toLowerCase();
+  if (command === "!hack" || command === "!anti") {
+    if (message.inGuild()) await handleHackGame(message, command);
+    return true;
+  }
   if (!["!addb", "!remb", "!add-chat", "!remove-chat", "!add-voice", "!remove-voice", "!listab", "!addl", "!removel", "!levels", "!testep", "!testp", "!disparar-levels", "!rank", "!top"].includes(command)) return false;
   if (!message.guild || !message.member) return true;
   const publicCommand = command === "!rank" || command === "!top";

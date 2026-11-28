@@ -1,23 +1,41 @@
-export const PRISMA_AI_VERSION = "v3.05";
+export const PRISMA_AI_VERSION = "v3.19";
 
 export const PRISMA_AI_LATEST_UPDATE = [
-  "A Prisma agora afirma claramente a própria identidade quando perguntam quem ou o que ela é.",
-  "Memórias, contexto e aprendizado ficaram mais consistentes e evitam informações repetidas ou contraditórias.",
-  "A Prisma entende melhor replies, mensagens curtas, abreviações, emoções e o tom de cada conversa.",
-  "Relacionamentos e interações espontâneas evoluem de forma mais natural com cada pessoa.",
-  "Pesquisas atuais e consultas sobre músicas ficaram mais precisas.",
-  "O painel pessoal foi reorganizado para gerenciar perfil, memórias, aniversário e privacidade.",
+  "Quando falta confirmar uma informação pública importante, a Prisma pesquisa antes de responder. Se faltar um detalhe para identificar o assunto, ela pergunta por esse detalhe.",
+  "As iniciativas de conversa e a memória vêm ligadas por padrão. O painel ficou mais simples e a memória ainda pode ser pausada pelo chat.",
+  "A Prisma responde quando o nome dela aparece em qualquer parte da mensagem, inclusive em menções casuais.",
+  "A Prisma continua perguntas curtas no mesmo canal ou tópico, usa a mensagem respondida como referência e deixa passar avisos de @everyone sem convite à conversa.",
+  "As respostas dão mais atenção ao detalhe da conversa, ajustam a brincadeira ao momento e diferenciam leitura de música de informação confirmada.",
+  "Você pode pedir que a Prisma esqueça um assunto pelo nome ou apague suas memórias salvas pelo chat.",
+  "O menu privado mostra uma saudação com seu nome e avatar. O painel escolhido abre na mesma mensagem.",
+  "Qualquer membro pode abrir seu painel da Prisma pelo novo menu privado. O painel de Call aparece para membros VIP, que também podem conversar com a Prisma em qualquer dia da semana.",
+  "Os botões para alterar apelido e aniversário e apagar o histórico ficam na tela inicial do painel da Prisma.",
+  "Mantivemos o visual do painel da Prisma, que agora abre por um botão no canal Painéis.",
+  "O painel da Prisma agora fica no menu Painéis e reúne apelido, aniversário, vínculo e a opção de apagar conversas salvas, memórias e vínculo de uma vez.",
+  "Removemos o modo de testes. A Prisma conversa no canal principal e nos tópicos dele, conforme as regras de acesso do servidor.",
+  "Corrigimos um erro que impedia a Prisma de iniciar.",
+  "Administradores podem liberar a conversa nos canais habilitados ou restringi-la ao cargo de acesso, inclusive no fim de semana.",
+  "A Prisma tem critérios próprios para opinar sobre jogos e recebeu novas regras de tom para espaços adultos.",
+  "Use /perfil-prisma para escolher como a Prisma deve chamar você.",
+  "A Prisma ganhou um jeito mais direto, bem-humorado e coerente de opinar, discordar e adaptar a intimidade a cada pessoa.",
+  "Replies curtos, conversas em tópicos e menções reais a @everyone agora usam o contexto certo sem repetir o ping.",
+  "A pesquisa passou a ser uma decisão contextual da Prisma, sem comandos ou palavras que forcem uma busca.",
+  "Respostas ficaram curtas e preservam abreviações naturais; opiniões sobre músicas consideram faixa, artista, versão e contexto.",
+  "O painel reúne os ajustes básicos e a exclusão do histórico em um só lugar.",
 ] as const;
 
 export const PRISMA_AI_CAPABILITIES = [
-  "Conversar naturalmente, compreender o contexto e adaptar o tom a cada pessoa.",
+  "Respeitar a configuração de acesso do servidor pelo comando /converstionall.",
+  "Usar o pronome escolhido no perfil ou, na ausência dele, um único cargo de pronome.",
+  "Conversar de forma casual, direta e bem-humorada, compreender o contexto e adaptar o tom a cada pessoa.",
   "Lembrar preferências e informações úteis sem misturar conversas entre pessoas.",
   "Manter uma relação individual que evolui conforme as interações.",
-  "Pesquisar informações atuais na internet quando necessário.",
-  "Consultar músicas e usar informações públicas relevantes do Discord.",
-  "Iniciar interações espontâneas quando esse recurso estiver ativado.",
-  "Permitir o gerenciamento de perfil, memórias, preferências e privacidade pelo painel.",
+  "Pesquisar fatos públicos incertos, ausentes ou que possam ter mudado e avisar quando uma informação importante ficar sem confirmação.",
+  "Identificar músicas pelo contexto e comentar letra, clima e significado sem inventar versos ou intenções.",
+  "Responder quando o nome Prisma aparece em qualquer parte da mensagem, além de responder a menções do Discord, replies e continuações curtas no mesmo canal ou tópico. Um @everyone real pode abrir conversa quando traz uma pergunta ou convite.",
+  "Mostrar o vínculo e oferecer a todos os membros atalhos no painel para alterar apelido e aniversário e apagar conversas salvas, memórias e vínculo.",
   "Reconhecer aniversários cadastrados e aprender gradualmente com segurança.",
+  "Fazer comentários espontâneos, comentar jogos, retomar assuntos e enviar parabéns públicos quando houver uma data cadastrada, respeitando as escolhas já salvas.",
 ] as const;
 
 export const PRISMA_AI_CAPABILITIES_PROMPT = `

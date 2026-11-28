@@ -1,54 +1,37 @@
-import { ActivityType, type Client, type Interaction, type Message, type Presence } from "discord.js";
+import { ActivityType, Events, PermissionFlagsBits, type Client, type Interaction, type Message, type Presence } from "discord.js";
 import { config } from "../../config.js";
 import { localModeration } from "../moderation/filter.js";
-import { accessLevel, canChatWithPrisma } from "./permissions.js";
-import { publishPanel, handlePanelInteraction, refreshAiPanel } from "./panel.js";
+import { canChatWithPrisma, pronounFromRoles } from "./permissions.js";
+import { handlePanelInteraction } from "./panel.js";
 import { generateReply, rewriteOperatorRule, suppressUnrequestedSelfActivity, type ReplyContext } from "./provider.js";
-import { SpontaneousReservationLedger } from "./spontaneous-quota.js";
-import { addAbsenceOutreach, addPrismaMessage, addSpontaneous, applyPrismaStateUpdate, checkSupabaseConnection, claimBirthdayGreetings, cleanupExpired, clearPrismaThought, getPrismaState, getPrismaThought, getSettings, lastAbsenceOutreachAt, lastSpontaneousAt, listPrismaOperatorRules, recentHistory, savePrismaOperatorRule, setPrismaThought, spontaneousCountToday, updateSettings } from "./store.js";
-import { canSendTestNotice, getAiRuntimeState, setAiTestMode } from "./runtime.js";
-import { PRISMA_AI_VERSION } from "./version.js";
+import { addPrismaMessage, addSpontaneous, applyPrismaStateUpdate, checkSupabaseConnection, claimBirthdayGreetings, cleanupExpired, clearPrismaThought, deletePrismaUserData, forgetPrismaTopic, getPrismaState, getPrismaThought, getSettings, lastSpontaneousAt, listPrismaOperatorRules, recentHistory, savePrismaOperatorRule, setPrismaThought, updateSettings } from "./store.js";
+import { getGuildConversationAccess, setGuildConversationAccess, withPrismaConversation } from "./runtime.js";
 import { learnFromInteraction } from "./learning.js";
 import { buildPrismaPersonalContext, determineContextNeeds } from "./context-builder.js";
 import { selectTopicContext, type ChannelContextMessage } from "./topic-context.js";
 import { loadPrismaBehavior } from "./behavior.js";
 import { asksAboutPrismaCreator } from "./creator.js";
-import { shouldRunDailySummary, summarizeCompletedConversationDays } from "./daily-summary.js";
-import { asksFavoriteSongPart, researchLyrics } from "./lyrics.js";
+import { needsMusicResearch, researchLyrics } from "./lyrics.js";
 import { analyzeSocialTreatment } from "./social-reciprocity.js";
 import { awardPrismaReplyBonus } from "../leveling/index.js";
 import { statedBirthday } from "./birthday.js";
+import { callsPrisma, invitesEveryoneReply, isPrismaFollowUp, isSeriousConversation, openTopicFromMessage, openTopics } from "./participation.js";
 
 const cooldowns = new Map<string, number>();
-const presenceInFlight = new Set<string>();
-const presenceSignatures = new Map<string, string>();
-const spontaneousReservations = new SpontaneousReservationLedger();
+const lastReplies = new Map<string, { channelId: string; at: number }>();
+const latestChannelMessages = new Map<string, Message<true>>();
+const pendingInitiatives = new Map<string, NodeJS.Timeout>();
+const activeInitiativeChannels = new Set<string>();
+const dayMs = 24 * 60 * 60_000;
 
-async function reserveSpontaneousSlot(discordId: string): Promise<boolean> {
-  return spontaneousReservations.reserve(
-    discordId,
-    config.prismaAi.dailySpontaneousLimit,
-    () => spontaneousCountToday(discordId, config.prismaAi.timezone),
-  );
-}
-
-function releaseSpontaneousSlot(discordId: string): void {
-  spontaneousReservations.release(discordId);
-}
 export function startAiCleanup(client: Client): void {
   checkSupabaseConnection().catch((error) => console.error("[SUPABASE] Falha no teste de conexão:", error));
-  refreshAiPanel(client).catch((error) => console.error("[PRISMA-IA] Falha ao atualizar painel:", error));
   cleanupExpired().catch(console.error);
-  setInterval(() => cleanupExpired().catch(console.error), 60 * 60_000).unref();
-  // No início, fecha somente dias anteriores: isso recupera períodos pendentes sem
-  // consolidar o dia atual enquanto ele ainda recebe mensagens.
-  summarizeCompletedConversationDays().catch((error) => console.error("[PRISMA-MEMÓRIA] Falha no catch-up de resumos:", error));
-  const runScheduledDailySummary = () => {
-    if (!shouldRunDailySummary(new Date(), "America/Sao_Paulo")) return;
-    summarizeCompletedConversationDays().catch((error) => console.error("[PRISMA-MEMÓRIA] Falha ao resumir conversas:", error));
-  };
-  runScheduledDailySummary();
-  setInterval(runScheduledDailySummary, 20_000).unref();
+  setInterval(() => {
+    cleanupExpired().catch(console.error);
+    for (const [id, topic] of openTopics) if (Date.now() - topic.at > 7 * dayMs) openTopics.delete(id);
+    for (const [id, message] of latestChannelMessages) if (Date.now() - message.createdTimestamp > 5 * 60_000) latestChannelMessages.delete(id);
+  }, 60 * 60_000).unref();
   const greetBirthdays = async () => {
     if (!config.prismaAi.enabled || !config.prismaAi.generalChannelId) return;
     const parts = new Intl.DateTimeFormat("en-CA", { timeZone: config.prismaAi.timezone, year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", hourCycle: "h23" }).formatToParts(new Date());
@@ -59,13 +42,24 @@ export function startAiCleanup(client: Client): void {
     const channel = await client.channels.fetch(config.prismaAi.generalChannelId).catch(() => null);
     if (!channel?.isSendable() || channel.isDMBased()) return;
     for (const id of await claimBirthdayGreetings(date, dayMonth)) {
-      await channel.send({ content: `Feliz aniversário, <@${id}>! 🎂 Que seu dia seja muito especial!`, allowedMentions: { users: [id] } }).catch((error) => console.error("[PRISMA-IA] Falha na saudação de aniversário:", error));
+      const member = await channel.guild.members.fetch(id).catch(() => null);
+      if (!member) continue;
+      const settings = await getSettings(id);
+      if (!settings.publicBirthday || settings.birthday !== dayMonth) continue;
+      const name = member.displayName.replace(/[@<>`]/g, "");
+      await channel.send({ content: `feliz aniversário, ${name}! espero q seu dia tenha mais bolo que obrigação kkk 🎂`, allowedMentions: { parse: [] } }).catch((error) => console.error("[PRISMA-IA] Falha na saudação de aniversário:", error));
     }
   };
   greetBirthdays().catch(console.error);
   setInterval(() => greetBirthdays().catch(console.error), 60_000).unref();
-  setTimeout(() => sendOccasionalAbsenceMessage(client).catch(console.error), 5 * 60_000).unref();
-  setInterval(() => sendOccasionalAbsenceMessage(client).catch(console.error), 60 * 60_000).unref();
+  client.on(Events.PresenceUpdate, (previous, current) => {
+    const game = current.activities.find((activity) => activity.type === ActivityType.Playing);
+    if (!game || previous?.activities.some((activity) => activity.type === ActivityType.Playing && activity.name === game.name)) return;
+    const message = [...latestChannelMessages.values()].find((item) => item.author.id === current.userId
+      && item.guildId === current.guild?.id && Date.now() - item.createdTimestamp < 120_000
+      && normalized(item.content).includes(normalized(game.name)));
+    if (message) queueInitiative(message, "activity", game.name);
+  });
   getPrismaThought(config.prismaAi.operatorUserId)
     .then((thought) => applyPrismaThought(client, thought))
     .catch((error) => console.error("[PRISMA-IA] Falha ao restaurar pensamento:", error));
@@ -76,50 +70,6 @@ function applyPrismaThought(client: Client, thought: string | null): void {
     activities: thought ? [{ name: thought, state: thought, type: ActivityType.Custom }] : [],
     status: "online",
   });
-}
-
-async function sendOccasionalAbsenceMessage(client: Client): Promise<void> {
-  if (!config.prismaAi.enabled || !config.prismaAi.generalChannelId || Math.random() >= 0.2) return;
-  const channel = await client.channels.fetch(config.prismaAi.generalChannelId).catch(() => null);
-  if (!channel?.isSendable() || channel.isDMBased()) return;
-  const members = [...channel.guild.members.cache.values()]
-    .filter((member) => !member.user.bot && accessLevel(member) !== "none")
-    .sort(() => Math.random() - 0.5);
-
-  for (const member of members) {
-    const settings = await getSettings(member.id);
-    if (!settings.spontaneousInteractions) continue;
-    const state = await getPrismaState(member.id);
-    const lastInteraction = state.temperament.lastInteractionAt ? Date.parse(state.temperament.lastInteractionAt) : NaN;
-    const absentHours = Number.isFinite(lastInteraction) ? (Date.now() - lastInteraction) / 3_600_000 : 0;
-    if (absentHours < 3 || state.relationship.interactionCount < 4) continue;
-    if (Date.now() - await lastAbsenceOutreachAt(member.id) < 24 * 60 * 60_000) continue;
-    if (Date.now() - await lastSpontaneousAt(member.id) < config.prismaAi.spontaneousCooldownMinutes * 60_000) continue;
-    if (!await reserveSpontaneousSlot(member.id)) continue;
-    try {
-      const history = settings.memoryEnabled ? await recentHistory(member.id, channel.id, config.prismaAi.historyMaxMessages, config.prismaAi.historyMaxChars) : [];
-      const personalContext = await buildPrismaPersonalContext(member.id, settings, "sumiu conversa jogo música", { recentHistory: true, memories: true, channelContext: false, expandedChannelContext: false, dailySummaries: true, userProfile: true });
-      const [currentThought, operatorRules] = await Promise.all([
-        getPrismaThought(config.prismaAi.operatorUserId),
-        listPrismaOperatorRules(config.prismaAi.operatorUserId),
-      ]);
-      const behavior = await loadPrismaBehavior(member.roles.cache.keys());
-      const generated = await generateReply(member.id, settings, state, history, "Faz um tempo que não conversamos. Puxe assunto de forma leve.", { mode: "absence", currentAuthorName: member.displayName, currentAuthorId: member.id, learnedProfile: personalContext.learnedProfile, relevantMemories: personalContext.relevantMemories, dailySummaries: personalContext.dailySummaries, selfLearnings: personalContext.selfLearnings, emotionalState: personalContext.emotionalState, currentThought, operatorRules: operatorRules.map((item) => item.rule), behavior });
-      const answer = localModeration(generated.reply).flagged ? "Cadê você? Sumiu, hein." : generated.reply;
-      await channel.send({ content: `<@${member.id}> ${answer}`, allowedMentions: { parse: [], users: [member.id] } });
-      await addSpontaneous(member.id);
-      await addAbsenceOutreach(member.id);
-    } finally {
-      releaseSpontaneousSlot(member.id);
-    }
-    return;
-  }
-}
-
-async function isReplyToBot(message: Message, client: Client): Promise<boolean> {
-  if (!message.reference?.messageId) return false;
-  const referenced = await message.channel.messages.fetch(message.reference.messageId).catch(() => null);
-  return referenced?.author.id === client.user?.id;
 }
 
 function normalized(value: string): string {
@@ -150,14 +100,15 @@ function isDirectBotInsult(content: string, botId?: string): boolean {
   return new RegExp(`^(?:seu|sua)?\\s*${insult}$|\\b(?:prisma|voce|vc|tu)\\s+(?:(?:e|eh|ta)\\s+)?(?:um|uma)?\\s*(?:seu|sua)?\\s*${insult}\\b`).test(value);
 }
 
-function requestsSpontaneousOptOut(content: string): boolean {
-  return /\b(?:desativa|desative|deslig(a|ue)|para|pare|nao quero|não quero|sem)\b.{0,30}\b(?:intera[cç][aã]o espont[aâ]nea|mensagem espont[aâ]nea|me chamar|me chamar do nada|me procurar|notifica[cç][aã]o)/i.test(content)
-    || /\b(?:não|nao)\s+(?:me\s+)?(?:chama|procura|manda mensagem)\s+(?:do nada|espontaneamente)/i.test(content);
+function requestsMemorySetting(content: string): boolean | null {
+  if (/\b(?:n|n[aã]o|pare de|deixa de)\b.{0,35}\b(?:guard(?:ar|e)|salv(?:ar|e)|lembr(?:ar|e)|memorizar)\b.{0,30}\b(?:conversas?|mensage(?:m|ns)|coisas?|dados?)\b/i.test(content)) return false;
+  if (/\b(?:pode|volta a|come[cç]a a|ative|ativa)\b.{0,30}\b(?:guardar|salvar|lembrar|memorizar)\b/i.test(content)) return true;
+  return null;
 }
 
 function requestedNickname(content: string): string | null {
   const match = content.match(/(?:quero\s+(?:que\s+)?(?:você|voce|vc)\s+me\s+cham(?:e|ando)\s+de|(?:pode\s+)?me\s+cham(?:a|e)\s+de|pode\s+me\s+chamar\s+de)\s+["']?([^\n.!?]{2,32})["']?/i);
-  const nickname = match?.[1]?.replace(/\s+(?:por favor|pfv|please|ok|né|ne)\s*$/i, "").trim();
+  const nickname = match?.[1]?.replace(/\s+(?:por favor|pfv|please|ok|né|ne|agora|daqui em diante)\s*$/i, "").trim();
   return nickname && !/@(?:everyone|here)|<@|https?:\/\//i.test(nickname) ? nickname : null;
 }
 
@@ -326,53 +277,139 @@ export function temporaryHistoryFromMessages(messages: Array<{ authorId: string;
 async function recentChannelContext(message: Message): Promise<string> { return topicAwareChannelContext(message, config.prismaAi.channelHistoryLimit); }
 async function expandedChannelContext(message: Message): Promise<string> { return topicAwareChannelContext(message, config.prismaAi.channelHistoryExpandedLimit); }
 
-async function isDirectedAtBot(message: Message, client: Client): Promise<boolean> {
-  return !!client.user && (message.mentions.users.has(client.user.id) || /\bprisma\b/i.test(message.content) || await isReplyToBot(message, client));
+export function isRealEveryoneMention(content: string, mentionsEveryone: boolean): boolean {
+  return mentionsEveryone && /(^|\s)@everyone\b/i.test(content);
+}
+
+export function isAiChannel(channelId: string, parentId?: string | null): boolean {
+  const generalChannelId = config.prismaAi.generalChannelId;
+  return !!generalChannelId && (channelId === generalChannelId || parentId === generalChannelId);
 }
 
 export async function handleAiMessage(client: Client, message: Message): Promise<boolean> {
-  if (!config.prismaAi.enabled || !config.prismaAi.generalChannelId || !message.inGuild() || !message.member || !message.content || ![config.prismaAi.generalChannelId, config.prismaAi.testChannelId].includes(message.channelId)) return false;
-  const addressedToPrisma = await isDirectedAtBot(message, client);
-  const operatorRuleCommand = message.author.id === config.prismaAi.operatorUserId ? operatorRuleFromMessage(message.content) : null;
-  const runtime = await getAiRuntimeState();
-  if (runtime.testModeEnabled && message.channelId === config.prismaAi.generalChannelId && !operatorRuleCommand) {
-    if (!addressedToPrisma) return false;
-    if (canSendTestNotice(message.author.id, config.prismaAi.testNoticeCooldownSeconds * 1000)) await message.reply({ content: "O prisma está atualmente sendo testado, logo ele volta pra conversar com você!", allowedMentions: { repliedUser: false } });
-    return true;
+  if (!isAiChannel(message.channelId, message.channel.isThread() ? message.channel.parentId : null)) return false;
+  if (config.prismaAi.enabled && message.inGuild() && !message.author.bot) latestChannelMessages.set(message.channelId, message);
+  return withPrismaConversation(message.author.id, () => processAiMessage(client, message));
+}
+
+type Initiative = "spontaneous" | "activity" | "absence";
+const initiativePreference = { spontaneous: "spontaneousInteractions", activity: "activityComments", absence: "topicFollowUps" } as const;
+
+function queueInitiative(message: Message<true>, mode: Initiative, detail?: string): void {
+  const id = message.author.id;
+  clearTimeout(pendingInitiatives.get(id));
+  const timer = setTimeout(() => {
+    pendingInitiatives.delete(id);
+    sendInitiative(message, mode, detail).catch((error) => console.error("[PRISMA-IA] Falha na participação espontânea:", error));
+  }, mode === "activity" ? 20_000 : 4_000);
+  pendingInitiatives.set(id, timer);
+  timer.unref();
+}
+
+async function sendInitiative(message: Message<true>, mode: Initiative, detail?: string): Promise<void> {
+  const id = message.author.id;
+  const channelKey = `channel:${message.channelId}`;
+  const stillRelevant = () => latestChannelMessages.get(message.channelId)?.id === message.id
+    && !isSeriousConversation(message.content)
+    && (mode !== "activity" || message.guild.presences.cache.get(id)?.activities.some((activity) => activity.type === ActivityType.Playing && activity.name === detail))
+    && (mode !== "absence" || openTopics.get(id)?.text === detail);
+  if (!stillRelevant() || activeInitiativeChannels.has(channelKey) || message.reference || message.mentions.users.size) return;
+  activeInitiativeChannels.add(channelKey);
+  try {
+    const [settings, lastUser, lastChannel] = await Promise.all([getSettings(id), lastSpontaneousAt(id), lastSpontaneousAt(channelKey)]);
+    if (!settings[initiativePreference[mode]] || (mode === "absence" && !settings.memoryEnabled)
+      || Date.now() - lastUser < dayMs || Date.now() - lastChannel < 30 * 60_000 || !message.member
+      || !canChatWithPrisma(message.member, new Date(), await getGuildConversationAccess(message.guildId))) return;
+    const [state, excerpt] = await Promise.all([getPrismaState(id), recentChannelContext(message)]);
+    const generated = await generateReply(id, settings, state, [], message.cleanContent, {
+      mode, channelExcerpt: excerpt, currentAuthorName: message.member.displayName,
+      activityDescription: mode === "activity" ? `jogando ${detail}` : undefined,
+      pendingTopic: mode === "absence" ? detail : undefined,
+    });
+    if (!generated.reply || generated.messageUnderstanding.confidence < 0.8 || generated.messageUnderstanding.needsClarification || localModeration(generated.reply).flagged) return;
+    await withPrismaConversation(id, async () => {
+      const current = await getSettings(id);
+      if (!stillRelevant() || !current[initiativePreference[mode]] || (mode === "absence" && !current.memoryEnabled) || Date.now() - await lastSpontaneousAt(id) < dayMs) return;
+      if (!stillRelevant()) return;
+      await addSpontaneous(id);
+      await addSpontaneous(channelKey);
+      const sendingSettings = await getSettings(id);
+      if (!stillRelevant() || !sendingSettings[initiativePreference[mode]] || (mode === "absence" && !sendingSettings.memoryEnabled)) return;
+      await message.reply({ content: generated.reply, allowedMentions: { parse: [], repliedUser: false } });
+      if (mode === "absence") openTopics.delete(id);
+    });
+  } finally {
+    activeInitiativeChannels.delete(channelKey);
   }
-  const canChat = canChatWithPrisma(message.member);
-  const direct = asksAboutActivity(message.content) || addressedToPrisma || !!operatorRuleCommand;
-  const botInsult = direct && isDirectBotInsult(message.content, client.user?.id);
-  if (!canChat && !operatorRuleCommand) {
-    if (direct) {
-      const notice = await message.reply({ content: `Para conversar com a Prisma, você deve ser <@&${config.prismaAi.boosterRoleId}>.`, allowedMentions: { parse: [], roles: [] } });
-      setTimeout(() => notice.delete().catch(() => undefined), 10_000).unref();
+}
+
+async function processAiMessage(client: Client, message: Message): Promise<boolean> {
+  if (!config.prismaAi.enabled || !client.user || !message.inGuild() || !message.member || message.author.bot || !message.content) return false;
+  const referencedMessage = message.reference?.messageId ? await message.fetchReference().catch(() => null) : null;
+  const addressedToPrisma = message.mentions.users.has(client.user.id) || callsPrisma(message.content) || referencedMessage?.author.id === client.user.id;
+  const everyone = isRealEveryoneMention(message.content, message.mentions.everyone) && invitesEveryoneReply(message.content);
+  const previous = lastReplies.get(message.author.id);
+  const followUp = !message.reference && !message.mentions.users.size && previous?.channelId === message.channelId
+    && isPrismaFollowUp(message.content, previous.at, message.createdTimestamp);
+  const operatorRuleCommand = message.author.id === config.prismaAi.operatorUserId ? operatorRuleFromMessage(message.content) : null;
+  if (!addressedToPrisma && !everyone && !followUp && !operatorRuleCommand) {
+    const topic = openTopics.get(message.author.id);
+    if (!/\b(?:consegui|deu certo|j[aá] (?:testei|joguei|terminei)|esquece|deixa pra l[aá])\b/iu.test(message.content)
+      && topic?.channelId === message.channelId && Date.now() - topic.at > 6 * 60 * 60_000 && Date.now() - topic.at < 7 * dayMs
+      && topic.text.split(/\s+/).some((word) => word.length >= 5 && normalized(message.content).includes(normalized(word)))) {
+      queueInitiative(message, "absence", topic.text);
+    } else if (message.content.length >= 45 && Math.random() < 0.025) {
+      queueInitiative(message, "spontaneous");
     }
-    return direct;
+    return false;
+  }
+  const guildAccess = await getGuildConversationAccess(message.guildId);
+  const canChat = canChatWithPrisma(message.member, new Date(), guildAccess);
+  const botInsult = isDirectBotInsult(message.content, client.user?.id);
+  if (!canChat && !operatorRuleCommand) {
+    if (!addressedToPrisma) return false;
+    const notice = await message.reply({ content: `Para conversar com a Prisma, você precisa do cargo <@&${config.prismaAi.accessRoleId}>.`, allowedMentions: { parse: [], roles: [] } });
+    setTimeout(() => notice.delete().catch(() => undefined), 10_000).unref();
+    return true;
   }
 
   let settings = await getSettings(message.author.id);
+  const personalCommand = message.content.replace(new RegExp(`^(?:<@!?${client.user.id}>|prisma)\\s*[,!:]?\\s*`, "i"), "").trim();
+  const forgetSubject = personalCommand.match(/^(?:pode )?esquece(?:r)?\s+(?:que eu (?:falei|te contei)\s+)?(?:sobre |de(?:ss[ea]|quel[ea])? |d[oa] )["“']?([^,.!?\n"”']{3,100})["”']?[.!?]*$/iu)?.[1]?.trim();
+  if (addressedToPrisma && forgetSubject && !/^(?:isso|aquilo|tudo|o assunto)$/iu.test(forgetSubject)) {
+    const pending = openTopics.get(message.author.id);
+    const matchesPending = !!pending && normalized(pending.text).includes(normalized(forgetSubject));
+    const removed = await forgetPrismaTopic(message.author.id, forgetSubject);
+    if (matchesPending) openTopics.delete(message.author.id);
+    await message.reply({ content: removed || matchesPending ? "apaguei os registros que encontrei desse assunto." : "n achei registros com esse nome. qual palavra identifica o assunto?", allowedMentions: { parse: [], repliedUser: false } });
+    return true;
+  }
+  const deleteOnlyMemories = /^(?:por favor,? )?(?:pode )?apaga(?:r)?\s+(?:todas? )?(?:as )?minhas mem[oó]rias[.!?]*$/iu.test(personalCommand);
+  if (deleteOnlyMemories || /^(?:por favor,? )?(?:pode )?apaga(?:r)?\s+(?:o que (?:vc|voc[eê]) (?:j[aá] )?guardou|(?:todo o |meu |nosso )?hist[oó]rico)[.!?]*$/iu.test(personalCommand)) {
+    await deletePrismaUserData(message.author.id, deleteOnlyMemories ? "memories" : "all");
+    openTopics.delete(message.author.id);
+    lastReplies.delete(message.author.id);
+    await message.reply({ content: deleteOnlyMemories ? "apaguei suas memórias e os resumos salvos." : "apaguei as conversas salvas, as memórias e o nosso vínculo.", allowedMentions: { parse: [], repliedUser: false } });
+    return true;
+  }
   const birthday = statedBirthday(message.content);
   if (birthday && birthday !== settings.birthday) {
     try { settings = await updateSettings(message.author.id, { birthday }); }
     catch (error) { console.error("[PRISMA-IA] Não foi possível salvar o aniversário informado no chat:", error); }
   }
-  if (requestsSpontaneousOptOut(message.content) && settings.spontaneousInteractions) {
-    settings = await updateSettings(message.author.id, { spontaneousInteractions: false });
-    await message.reply({ content: "beleza, não vou mais te chamar do nada. se quiser, você pode ativar isso de novo no painel da Prisma.", allowedMentions: { repliedUser: false } });
+  const memorySetting = requestsMemorySetting(message.content);
+  if (memorySetting !== null) {
+    if (memorySetting !== settings.memoryEnabled) await updateSettings(message.author.id, { memoryEnabled: memorySetting });
+    if (!memorySetting) openTopics.delete(message.author.id);
+    await message.reply({ content: memorySetting ? "blz, voltei a guardar o contexto das nossas conversas." : "blz, n vou guardar novas conversas ou memórias suas.", allowedMentions: { repliedUser: false } });
     return true;
   }
-  let spontaneous = false;
-  let spontaneousReserved = false;
-  if (!direct) {
-    if (!settings.spontaneousInteractions || Math.random() * 100 >= config.prismaAi.spontaneousChancePercent) return false;
-    if (Date.now() - await lastSpontaneousAt(message.author.id) < config.prismaAi.spontaneousCooldownMinutes * 60_000) return false;
-    if (!await reserveSpontaneousSlot(message.author.id)) return false;
-    spontaneousReserved = true;
-    spontaneous = true;
-  }
+  const previousTopic = openTopics.get(message.author.id);
+  const currentTopic = settings.memoryEnabled ? openTopicFromMessage(message.content) : undefined;
+  if (currentTopic) openTopics.set(message.author.id, { channelId: message.channelId, text: currentTopic, at: Date.now() });
+  else if (/\b(?:consegui|deu certo|esquece|deixa pra l[aá]|n[aã]o vou mais)\b/iu.test(message.content)) openTopics.delete(message.author.id);
   const last = cooldowns.get(message.author.id) ?? 0;
-  if (!spontaneous && Date.now() - last < config.prismaAi.userCooldownSeconds * 1000) { await message.reply({ content: "Espere alguns segundos antes de falar comigo novamente.", allowedMentions: { repliedUser: false } }); return true; }
+  if (!followUp && Date.now() - last < config.prismaAi.userCooldownSeconds * 1000) return false;
   cooldowns.set(message.author.id, Date.now());
 
   try {
@@ -401,12 +438,12 @@ export async function handleAiMessage(client: Client, message: Message): Promise
       try { settings = await updateSettings(message.author.id, { nickname: preferredNickname }); }
       catch (error) { console.error("[PRISMA-IA] Não foi possível persistir o apelido; continuando sem bloquear a resposta:", error); }
     }
-    const content = message.content.replace(client.user ? new RegExp(`<@!?${client.user.id}>`, "g") : /$^/, "").trim() || "Olá!";
+    const content = message.content.replace(new RegExp(`<@!?${client.user.id}>`, "g"), "").replace(/@everyone\b/gi, "").trim() || "Olá!";
     const currentTurn = createCurrentTurnContext(message.author.id, message.member.displayName, message.mentions.users.keys(), client.user?.id, message.reference?.messageId);
     const prismaState = await getPrismaState(message.author.id);
     const socialTreatment = analyzeSocialTreatment(content, prismaState.relationship.attitudeScore);
     const contextNeeds = determineContextNeeds(content, { hasReply: !!message.reference?.messageId, mentionsOtherUser: message.mentions.users.some((user) => user.id !== client.user?.id && user.id !== message.author.id) });
-    const { learnedProfile, relevantMemories, emotionalState, dailySummaries, selfLearnings } = await buildPrismaPersonalContext(message.author.id, settings, content, contextNeeds);
+    const { learnedProfile, relevantMemories, emotionalState, selfLearnings } = await buildPrismaPersonalContext(message.author.id, settings, content, contextNeeds);
     const history = settings.memoryEnabled
       ? await recentHistory(message.author.id, message.channelId, config.prismaAi.historyMaxMessages, config.prismaAi.historyMaxChars)
       : await temporaryConversationHistory(message, client.user?.id);
@@ -417,13 +454,24 @@ export async function handleAiMessage(client: Client, message: Message): Promise
       listPrismaOperatorRules(config.prismaAi.operatorUserId),
     ]);
     const replyContext: ReplyContext = {
-      mode: socialTreatment.hostilityLevel > 0 || botInsult ? "light_roast" : spontaneous ? "spontaneous" : "direct",
+      pronoun: settings.pronoun ?? pronounFromRoles(message.member.roles.cache.map((role) => role.name)),
+      adultTone: (message.channel.isThread() ? message.channel.parent?.nsfw : "nsfw" in message.channel && message.channel.nsfw) === true
+        && message.channelId !== config.prismaAi.generalChannelId
+        && (!message.channel.isThread() || message.channel.parentId !== config.prismaAi.generalChannelId)
+        && message.member.roles.cache.some((role) => role.name.trim() === "+18")
+        && !message.member.roles.cache.some((role) => role.name.trim() === "-18"),
+      mode: botInsult ? "light_roast" : "direct",
+      continuationCandidate: followUp && !addressedToPrisma && !everyone,
+      referencedMessage: referencedMessage ? {
+        author: referencedMessage.member?.displayName ?? referencedMessage.author.username,
+        text: referencedMessage.cleanContent.slice(0, 1500),
+      } : undefined,
+      pendingTopic: settings.memoryEnabled && previousTopic?.channelId === message.channelId ? previousTopic.text : undefined,
       currentAuthorName: currentTurn.speakerName,
       currentAuthorId: currentTurn.speakerId,
       currentTurn,
       learnedProfile,
       relevantMemories,
-      dailySummaries,
       selfLearnings,
       emotionalState,
       operatorRules: operatorRules.map((item) => item.rule),
@@ -437,21 +485,24 @@ export async function handleAiMessage(client: Client, message: Message): Promise
       const creatorName = creatorUser?.username.replace(/[^\p{L}\p{N}_. -]/gu, "").trim().slice(0, 40) || null;
       replyContext.creatorIdentity = { id: creatorId, username: creatorName };
     }
-    const referencedMessage = message.reference?.messageId ? await message.fetchReference().catch(() => null) : null;
-    if (asksFavoriteSongPart(content, history)) {
+    const mentionNeedsChannel = requestsDirectMention(content) && /\b(?:ele|ela|esse|essa|dele|dela)\b/iu.test(content);
+    const musicResearchNeeded = needsMusicResearch(content, history);
+    if (contextNeeds.channelContext || followUp || needsChannelContext(message) || mentionNeedsChannel || musicResearchNeeded) {
+      let channelContext = await recentChannelContext(message);
+      if (contextNeeds.expandedChannelContext) channelContext = await expandedChannelContext(message) || channelContext;
+      if (channelContext) replyContext.channelExcerpt = channelContext;
+    }
+    if (musicResearchNeeded) {
       replyContext.lyricsResearchAttempted = true;
       replyContext.lyricsResearch = await researchLyrics(
         content,
         history,
         fetch,
-        [referencedMessage?.cleanContent, currentActivity?.description].filter((value): value is string => !!value),
+        [...(replyContext.channelExcerpt?.split("\n").filter((line) => line.startsWith("[mensagem_id="))
+          .map((line) => line.replace(/^\[mensagem_id=\d+\] \[autor_id=\d+\] [^:]*:\s*/u, "")) ?? []),
+          ...(currentActivity ? [currentActivity.description] : [])],
+        referencedMessage?.cleanContent,
       );
-    }
-    const mentionNeedsChannel = requestsDirectMention(content) && /\b(?:ele|ela|esse|essa|dele|dela)\b/iu.test(content);
-    if (contextNeeds.channelContext || needsChannelContext(message) || mentionNeedsChannel) {
-      let channelContext = await recentChannelContext(message);
-      if (contextNeeds.expandedChannelContext) channelContext = await expandedChannelContext(message) || channelContext;
-      if (channelContext) replyContext.channelExcerpt = channelContext;
     }
     const referencedAuthorId = referencedMessage?.author.id;
     currentTurn.replyToUserId = referencedAuthorId;
@@ -479,6 +530,7 @@ export async function handleAiMessage(client: Client, message: Message): Promise
       replyContext.activityDescription = currentActivity?.description ?? "Nenhuma atividade pública está visível agora.";
     }
     const generated = await generateReply(message.author.id, settings, prismaState, history, content, replyContext);
+    if (!generated.reply && replyContext.continuationCandidate) return false;
     let answer = suppressUnrequestedSelfActivity(generated.reply, asksWhatPrismaIsDoing(content)) || "entendi.";
     if (!answer) throw new Error("Resposta vazia.");
     if (requestsDirectMention(content)) {
@@ -492,26 +544,24 @@ export async function handleAiMessage(client: Client, message: Message): Promise
       console.warn("[PRISMA-IA] Saída bloqueada pelo filtro determinístico.");
       answer = "Não vou seguir por esse caminho. Vamos manter a conversa de boa.";
     }
-    // Interações espontâneas precisam identificar e notificar o destinatário.
-    // Em respostas diretas, o reply do Discord já fornece o contexto sem pingar a pessoa.
-    const prefix = spontaneous ? `<@${message.author.id}> ` : "";
-    const replyMentionUserIds = [...new Set([
-      ...(spontaneous ? [message.author.id] : []),
-      ...allowedMentionUserIds,
-    ])];
-    const sent = await message.reply({ content: `${prefix}${answer}`, allowedMentions: { parse: [], users: replyMentionUserIds, roles: [], repliedUser: false } });
+    const replyMentionUserIds = [...new Set(allowedMentionUserIds)];
+    const sent = await message.reply({ content: answer, allowedMentions: { parse: [], users: replyMentionUserIds, roles: [], repliedUser: false } });
+    const activeReply = { channelId: message.channelId, at: sent.createdTimestamp };
+    lastReplies.set(message.author.id, activeReply);
+    setTimeout(() => {
+      if (lastReplies.get(message.author.id) === activeReply) lastReplies.delete(message.author.id);
+    }, 75_000).unref();
     await awardPrismaReplyBonus(message).catch((error) => console.error(`[LEVELING] A Prisma respondeu, mas não foi possível entregar o bônus de XP para ${message.author.id}:`, error));
     // A autorização pertence a uma única resposta; descarte explícito após o envio.
     allowedMentionUserIds.length = 0;
     replyContext.allowedMentionUserIds = [];
     try {
-      if (!spontaneous && !unsafeOutput) await applyPrismaStateUpdate(message.author.id, prismaState, { ...generated.stateUpdate, attitudeDelta: socialTreatment.relationshipDelta });
+      if (!unsafeOutput) await applyPrismaStateUpdate(message.author.id, prismaState, { ...generated.stateUpdate, attitudeDelta: socialTreatment.relationshipDelta });
       if (settings.memoryEnabled && (await getSettings(message.author.id)).memoryEnabled) {
         await addPrismaMessage({ messageId: message.id, guildId: message.guildId, channelId: message.channelId, userId: message.author.id, content, authorIsPrisma: false, replyToMessageId: message.reference?.messageId ?? null, createdAt: message.createdAt.toISOString() });
         await addPrismaMessage({ messageId: sent.id, guildId: message.guildId, channelId: message.channelId, userId: message.author.id, content: answer, authorIsPrisma: true, replyToMessageId: message.id, createdAt: sent.createdAt.toISOString() });
-        void learnFromInteraction({ userId: message.author.id, guildId: message.guildId, displayName: message.member.displayName, content, reply: answer, messageId: message.id, previousAssistantMessage: [...history].reverse().find((item) => item.role === "assistant")?.content, aiMemoryCandidates: generated.memoryCandidates, aiEmotionalUpdate: generated.emotionalUpdate });
+        await learnFromInteraction({ userId: message.author.id, guildId: message.guildId, displayName: message.member.displayName, content, reply: answer, messageId: message.id, previousAssistantMessage: [...history].reverse().find((item) => item.role === "assistant")?.content, aiMemoryCandidates: generated.memoryCandidates, aiEmotionalUpdate: generated.emotionalUpdate });
       }
-      if (spontaneous) await addSpontaneous(message.author.id);
     } catch (error) {
       console.error("[PRISMA-IA] Resposta enviada, mas a persistência falhou:", error);
     }
@@ -519,7 +569,6 @@ export async function handleAiMessage(client: Client, message: Message): Promise
     console.error("[PRISMA-IA] Falha ao processar resposta:", error);
     throw error;
   }
-  finally { if (spontaneousReserved) releaseSpontaneousSlot(message.author.id); }
   return true;
 }
 
@@ -539,60 +588,35 @@ function publicActivity(presence: Presence): { signature: string; description: s
   return null;
 }
 
-export async function handleAiPresenceUpdate(client: Client, oldPresence: Presence | null, newPresence: Presence): Promise<void> {
-  if (!config.prismaAi.enabled || !config.prismaAi.generalChannelId || !newPresence.member || newPresence.user?.bot) return;
-  const activity = publicActivity(newPresence); if (!activity) return;
-  const previous = oldPresence ? publicActivity(oldPresence)?.signature : presenceSignatures.get(newPresence.userId);
-  presenceSignatures.set(newPresence.userId, activity.signature);
-  if (previous === activity.signature || presenceInFlight.has(newPresence.userId) || accessLevel(newPresence.member) === "none") return;
-  presenceInFlight.add(newPresence.userId);
-  let spontaneousReserved = false;
-  try {
-    const settings = await getSettings(newPresence.userId);
-    if (!settings.spontaneousInteractions) return;
-    if (Date.now() - await lastSpontaneousAt(newPresence.userId) < config.prismaAi.spontaneousCooldownMinutes * 60_000) return;
-    if (!await reserveSpontaneousSlot(newPresence.userId)) return;
-    spontaneousReserved = true;
-    const channel = await client.channels.fetch(config.prismaAi.generalChannelId).catch(() => null);
-    if (!channel?.isSendable()) return;
-    const prismaState = await getPrismaState(newPresence.userId);
-    const history = settings.memoryEnabled ? await recentHistory(newPresence.userId, channel.id, config.prismaAi.historyMaxMessages, config.prismaAi.historyMaxChars) : [];
-    const personalContext = await buildPrismaPersonalContext(newPresence.userId, settings, activity.description, { recentHistory: true, memories: true, channelContext: false, expandedChannelContext: false, dailySummaries: true, userProfile: true });
-    const [currentThought, operatorRules] = await Promise.all([
-      getPrismaThought(config.prismaAi.operatorUserId),
-      listPrismaOperatorRules(config.prismaAi.operatorUserId),
-    ]);
-    const generated = await generateReply(
-      newPresence.userId,
-      settings,
-      prismaState,
-      history,
-      "Comente sobre minha atividade atual.",
-      {
-        mode: "activity",
-        currentAuthorName: newPresence.member.displayName,
-        currentAuthorId: newPresence.userId,
-        activityDescription: activity.description,
-        learnedProfile: personalContext.learnedProfile,
-        relevantMemories: personalContext.relevantMemories,
-        dailySummaries: personalContext.dailySummaries,
-        selfLearnings: personalContext.selfLearnings,
-        emotionalState: personalContext.emotionalState,
-        currentThought,
-        operatorRules: operatorRules.map((item) => item.rule),
-        behavior: await loadPrismaBehavior(newPresence.member.roles.cache.keys()),
-      },
-    );
-    const answer = localModeration(generated.reply).flagged
-      ? "Não vou seguir por esse caminho. Vamos manter a conversa de boa."
-      : generated.reply;
-    await channel.send({ content: `<@${newPresence.userId}> ${answer}`, allowedMentions: { parse: [], users: [newPresence.userId] } });
-    await addSpontaneous(newPresence.userId);
-  } catch (error) { console.error("[PRISMA-IA] Falha na interação por atividade:", error); }
-  finally { if (spontaneousReserved) releaseSpontaneousSlot(newPresence.userId); presenceInFlight.delete(newPresence.userId); }
-}
-
 export async function handleAiInteraction(interaction: Interaction): Promise<boolean> {
+  if (interaction.isChatInputCommand() && interaction.commandName === "perfil-prisma") {
+    if (!interaction.inCachedGuild()) {
+      await interaction.reply({ content: "Use este comando no servidor.", flags: ["Ephemeral"] });
+      return true;
+    }
+    await interaction.deferReply({ flags: ["Ephemeral"] });
+    const pronoun = interaction.options.getString("pronome", true);
+    const nickname = interaction.options.getString("nome");
+    await updateSettings(interaction.user.id, {
+      displayName: interaction.member.displayName,
+      pronoun: pronoun === "ele" || pronoun === "ela" || pronoun === "elu" ? pronoun : null,
+      ...(nickname === null ? {} : { nickname }),
+    });
+    await interaction.editReply("Seu perfil da Prisma foi atualizado.");
+    return true;
+  }
+  if (interaction.isChatInputCommand() && interaction.commandName === "converstionall") {
+    if (!interaction.guildId || !interaction.memberPermissions?.has(PermissionFlagsBits.ManageGuild)) {
+      await interaction.reply({ content: "Este comando exige a permissão Gerenciar servidor.", flags: ["Ephemeral"] });
+      return true;
+    }
+    const enabled = interaction.options.getSubcommand() === "on";
+    await setGuildConversationAccess(interaction.guildId, enabled);
+    await interaction.reply({ content: enabled
+      ? "Todos podem chamar a Prisma nos canais habilitados."
+      : "Só quem tem o cargo de acesso pode chamar a Prisma, inclusive no fim de semana.", flags: ["Ephemeral"] });
+    return true;
+  }
   if (await handlePanelInteraction(interaction)) return true;
   if (interaction.isChatInputCommand() && (interaction.commandName === "set-pensamento" || interaction.commandName === "clear-pensamento")) {
     if (interaction.user.id !== config.prismaAi.operatorUserId) {
@@ -608,13 +632,6 @@ export async function handleAiInteraction(interaction: Interaction): Promise<boo
       applyPrismaThought(interaction.client, null);
       await interaction.reply({ content: "Pensamento apagado.", flags: ["Ephemeral"] });
     }
-    return true;
-  }
-  if (interaction.isChatInputCommand() && interaction.commandName === "configurar-prisma") { await publishPanel(interaction); return true; }
-  if (interaction.isChatInputCommand() && (interaction.commandName === "teste-ai" || interaction.commandName === "fim-teste-ai")) {
-    const enabled = interaction.commandName === "teste-ai";
-    await setAiTestMode(enabled, interaction.user.id);
-    await interaction.reply({ content: enabled ? `modo de testes ativado, IA ${PRISMA_AI_VERSION}, canal de teste <#${config.prismaAi.testChannelId}>` : "modo de testes desativado, voltei a responder no canal principal", flags: ["Ephemeral"] });
     return true;
   }
   return false;

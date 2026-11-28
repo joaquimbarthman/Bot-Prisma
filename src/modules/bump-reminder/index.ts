@@ -1,32 +1,68 @@
-import type { Client, Message, TextBasedChannel } from "discord.js";
+import { ChannelType, OverwriteType, PermissionFlagsBits, type Client, type Message, type TextBasedChannel, type TextChannel } from "discord.js";
 import { config } from "../../config.js";
+import { awardBumpXp } from "../leveling/index.js";
 
 type BumpEvidence = {
   content: string;
-  createdTimestamp: number;
   author: { id: string; bot: boolean };
   embeds: ReadonlyArray<{ title?: string | null; description?: string | null }>;
-  interactionMetadata?: unknown;
-  interaction?: { commandName?: string } | null;
 };
 
+const bumpXp = 20;
+const rewardedBumps = new Set<string>();
 let reminderTimer: NodeJS.Timeout | null = null;
 let scheduledBumpAt = 0;
 let notifiedBumpAt = 0;
 
-export function bumpReminderContent(roleId = config.bumpReminder.moderationRoleId): string {
+export function bumpReminderContent(roleId = config.bumpReminder.roleId): string {
   return `<@&${roleId}> Já está na hora de usar o /bump neste canal.`;
 }
 
 export function isBumpMessage(message: BumpEvidence): boolean {
-  const metadata = message.interactionMetadata as { name?: unknown; commandName?: unknown } | null | undefined;
-  const metadataCommand = typeof metadata?.name === "string" ? metadata.name : typeof metadata?.commandName === "string" ? metadata.commandName : undefined;
-  const commandName = metadataCommand ?? message.interaction?.commandName;
-  if (commandName?.toLowerCase() === "bump") return true;
-  if (!message.author.bot) return /(^|\s)\/bump(?:\s|$)/i.test(message.content);
-  if (message.author.id !== config.bumpReminder.sourceBotId) return false;
-  const botText = [message.content, ...message.embeds.flatMap((embed) => [embed.title ?? "", embed.description ?? ""])].join(" ");
-  return /\bbump(?:ed)?\s+done\b/i.test(botText);
+  if (!message.author.bot || message.author.id !== config.bumpReminder.sourceBotId) return false;
+  const lines = [message.content, ...message.embeds.flatMap((embed) => [embed.title ?? "", embed.description ?? ""])];
+  return lines.some((line) => /^\s*\**(?:bump(?:ed)?\s+done|bump\s+(?:realizado|feito)(?:\s+com\s+sucesso)?)\b/i.test(line));
+}
+
+async function syncBumpChannelPermissions(channel: TextChannel, botId: string): Promise<void> {
+  const { guild, permissionOverwrites } = channel;
+  const { roleId, sourceBotId } = config.bumpReminder;
+  const role = await guild.roles.fetch(roleId);
+  if (!role) throw new Error(`Cargo de bump ${roleId} não encontrado.`);
+
+  const {
+    ViewChannel, ReadMessageHistory, SendMessages, UseApplicationCommands, AttachFiles,
+    EmbedLinks, UseExternalStickers, UseExternalEmojis, CreatePublicThreads, CreatePrivateThreads,
+    SendMessagesInThreads, SendTTSMessages, SendVoiceMessages, SendPolls, UseExternalApps, AddReactions,
+  } = PermissionFlagsBits;
+  const read = ViewChannel | ReadMessageHistory;
+  const blocked = SendMessages | AttachFiles | EmbedLinks | UseExternalStickers | UseExternalEmojis
+    | CreatePublicThreads | CreatePrivateThreads | SendMessagesInThreads | SendTTSMessages
+    | SendVoiceMessages | SendPolls | UseExternalApps | AddReactions;
+  const managed = read | blocked | UseApplicationCommands;
+  const rules = new Map([
+    [guild.id, { type: OverwriteType.Role, allow: read, deny: blocked | UseApplicationCommands }],
+    [role.id, { type: OverwriteType.Role, allow: read | UseApplicationCommands, deny: 0n }],
+    [botId, { type: OverwriteType.Member, allow: read | SendMessages, deny: 0n }],
+  ]);
+  if (guild.members.cache.has(sourceBotId) || await guild.members.fetch(sourceBotId).catch(() => null)) {
+    rules.set(sourceBotId, { type: OverwriteType.Member, allow: read | SendMessages | EmbedLinks, deny: 0n });
+  }
+
+  const updated = [...permissionOverwrites.cache.values()].map(({ id, type, allow, deny }) => {
+    const rule = rules.get(id);
+    const allowed = (allow.bitfield & ~managed) | (rule?.allow ?? 0n);
+    const denied = (deny.bitfield & ~managed) | (rule?.deny ?? 0n);
+    return { id, type, allow: allowed, deny: denied };
+  });
+  for (const [id, rule] of rules) {
+    if (!permissionOverwrites.cache.has(id)) updated.push({ id, ...rule });
+  }
+  if (updated.every(({ id, allow, deny }) => {
+    const existing = permissionOverwrites.cache.get(id);
+    return existing?.allow.bitfield === allow && existing.deny.bitfield === deny;
+  })) return;
+  await permissionOverwrites.set(updated, "Canal público de bump sem mensagens de membros, com comandos para o cargo de bump");
 }
 
 async function sendBumpReminder(client: Client): Promise<void> {
@@ -35,7 +71,7 @@ async function sendBumpReminder(client: Client): Promise<void> {
     console.error(`[BUMP] Canal ${config.bumpReminder.channelId} não encontrado ou não permite mensagens.`);
     return;
   }
-  await channel.send({ content: bumpReminderContent(), allowedMentions: { parse: [], roles: [config.bumpReminder.moderationRoleId] } });
+  await channel.send({ content: bumpReminderContent(), allowedMentions: { parse: [], roles: [config.bumpReminder.roleId] } });
 }
 
 function scheduleBumpReminder(client: Client, bumpAt: number): void {
@@ -66,17 +102,47 @@ async function findLatestBump(channel: TextBasedChannel): Promise<number | null>
 }
 
 export async function handleBumpMessage(client: Client, message: Message): Promise<void> {
-  if (message.channelId !== config.bumpReminder.channelId || message.author.id === client.user?.id || !isBumpMessage(message)) return;
+  if (message.channelId !== config.bumpReminder.channelId || !message.inGuild()) return;
+  if (!message.author.bot) {
+    await message.delete();
+    return;
+  }
+  if (!isBumpMessage(message)) return;
   scheduleBumpReminder(client, message.createdTimestamp);
+  const interaction = message.interactionMetadata ?? message.interaction;
+  const user = interaction?.user;
+  if (!user || user.bot || rewardedBumps.has(interaction.id)) return;
+  rewardedBumps.add(interaction.id);
+  try {
+    const member = await message.guild.members.fetch(user.id);
+    if (!member.roles.cache.has(config.bumpReminder.roleId)) {
+      rewardedBumps.delete(interaction.id);
+      return;
+    }
+    await awardBumpXp(member, bumpXp);
+  } catch (error) {
+    rewardedBumps.delete(interaction.id);
+    throw error;
+  }
+  if (rewardedBumps.size > 1_000) {
+    const oldest = rewardedBumps.values().next().value;
+    if (oldest) rewardedBumps.delete(oldest);
+  }
+  await message.reply({
+    content: `<@${user.id}>, valeu por divulgar a Prismoria! Você ganhou **${bumpXp} XP** pelo bump. 💎`,
+    allowedMentions: { parse: [], users: [user.id], repliedUser: false },
+  });
 }
 
 export function startBumpReminder(client: Client): void {
   void (async () => {
     const channel = await client.channels.fetch(config.bumpReminder.channelId).catch(() => null);
-    if (!channel?.isTextBased()) {
+    if (channel?.type !== ChannelType.GuildText || !client.user) {
       console.error(`[BUMP] Canal ${config.bumpReminder.channelId} não encontrado ou não é texto.`);
       return;
     }
+    await syncBumpChannelPermissions(channel, client.user.id)
+      .catch((error) => console.error("[BUMP] Falha ao atualizar as permissões do canal:", error));
     const latestBump = await findLatestBump(channel);
     if (!latestBump) {
       console.log(`[BUMP] Nenhum /bump recente encontrado no canal ${config.bumpReminder.channelId}; aguardando o próximo bump.`);

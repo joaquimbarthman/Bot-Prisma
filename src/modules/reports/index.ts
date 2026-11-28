@@ -248,7 +248,7 @@ function publicPanelComponents(): APIContainerComponent[] {
   };
   const banner: APIContainerComponent = {
     type: ComponentType.Container,
-    components: [{ type: ComponentType.MediaGallery, items: [{ media: { url: "https://i.imgur.com/4WikC8s.gif" } }] }],
+    components: [{ type: ComponentType.MediaGallery, items: [{ media: { url: "https://i.imgur.com/ftOWq9G.jpg" } }] }],
   };
   const action: APIContainerComponent = {
     type: ComponentType.Container,
