@@ -85,7 +85,7 @@ function levelUpLayout(member: GuildMember, reward: LevelReward): APIContainerCo
         type: ComponentType.Section,
         components: [{
           type: ComponentType.TextDisplay,
-          content: `## Nivel Aumentado\n${reward.emoji}・${reward.title}\n\n> **<@${member.id}>** alcançou o **NÍVEL ${reward.level}** ₊˚⊹ ✦\n> ${reward.shortMessage}・<@&${reward.roleId}>`,
+          content: `## ${levelUpAnnouncement(member)}\n${reward.emoji}・${reward.title}\n\n> ${reward.shortMessage}・<@&${reward.roleId}>`,
         }],
         accessory: {
           type: ComponentType.Thumbnail,
@@ -99,6 +99,10 @@ function levelUpLayout(member: GuildMember, reward: LevelReward): APIContainerCo
   };
 }
 
+function levelUpAnnouncement(member: GuildMember): string {
+  return `<@${member.id}> subiu de nível!`;
+}
+
 function levelUpMessageComponents(member: GuildMember, reward: LevelReward) {
   return [levelUpLayout(member, reward)];
 }
@@ -110,7 +114,7 @@ async function announce(member: GuildMember, reward: LevelReward, channelId: str
   try {
     const card = await generateLevelUpCard(member, reward);
     await channel.send({
-      content: `<@${member.id}>`,
+      content: levelUpAnnouncement(member),
       files: [new AttachmentBuilder(card, { name: `nivel-${reward.level}-${member.id}.png` })],
       allowedMentions: { parse: [], users: [member.id] },
     });
@@ -438,7 +442,7 @@ async function handlePrefixCommand(message: Message): Promise<boolean> {
     try {
       const card = await generateLevelUpCard(member, reward);
       await message.reply({
-        content: `<@${member.id}>`,
+        content: levelUpAnnouncement(member),
         files: [new AttachmentBuilder(card, { name: `nivel-${reward.level}-${member.id}.png` })],
         allowedMentions: { parse: [], users: [member.id] },
       });
