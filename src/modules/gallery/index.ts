@@ -215,7 +215,7 @@ async function announceGalleryPhoto(post: Message<true>, authorId: string): Prom
   if (!channel?.isSendable()) return;
   const announcement = photoAnnouncements[Math.floor(Math.random() * photoAnnouncements.length)];
   await channel.send({
-    content: `**<@${authorId}>** ${announcement} [CLIQUE AQUI](<${post.url}>)`,
+    content: `**<@${authorId}>** ${announcement} **[ver publicação](<${post.url}>)** 📸`,
     allowedMentions: { parse: [], users: [authorId] },
   });
 }
