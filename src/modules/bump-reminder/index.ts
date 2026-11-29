@@ -65,13 +65,20 @@ async function syncBumpChannelPermissions(channel: TextChannel, botId: string): 
   await permissionOverwrites.set(updated, "Canal público de bump sem mensagens de membros, com comandos para o cargo de bump");
 }
 
-async function sendBumpReminder(client: Client): Promise<void> {
+async function sendBumpReminder(client: Client, bumpAt: number): Promise<void> {
   const channel = await client.channels.fetch(config.bumpReminder.channelId).catch(() => null);
   if (!channel?.isSendable() || channel.isDMBased()) {
     console.error(`[BUMP] Canal ${config.bumpReminder.channelId} não encontrado ou não permite mensagens.`);
     return;
   }
-  await channel.send({ content: bumpReminderContent(), allowedMentions: { parse: [], roles: [config.bumpReminder.roleId] } });
+  if (scheduledBumpAt !== bumpAt || notifiedBumpAt >= bumpAt) return;
+  await channel.send({
+    content: bumpReminderContent(),
+    allowedMentions: { parse: [], roles: [config.bumpReminder.roleId] },
+    nonce: `bump-${bumpAt}`,
+    enforceNonce: true,
+  });
+  notifiedBumpAt = Math.max(notifiedBumpAt, bumpAt);
 }
 
 function scheduleBumpReminder(client: Client, bumpAt: number): void {
@@ -82,18 +89,25 @@ function scheduleBumpReminder(client: Client, bumpAt: number): void {
   reminderTimer = setTimeout(() => {
     reminderTimer = null;
     if (scheduledBumpAt !== bumpAt || notifiedBumpAt >= bumpAt) return;
-    sendBumpReminder(client).then(() => { notifiedBumpAt = bumpAt; }).catch((error) => console.error("[BUMP] Falha ao enviar lembrete:", error));
+    void sendBumpReminder(client, bumpAt).catch((error) => console.error("[BUMP] Falha ao enviar lembrete:", error));
   }, Math.max(0, dueAt - Date.now()));
   reminderTimer.unref();
   console.log(`[BUMP] Último bump em ${new Date(bumpAt).toISOString()}; lembrete agendado para ${new Date(dueAt).toISOString()}.`);
 }
 
-async function findLatestBump(channel: TextBasedChannel): Promise<number | null> {
+async function findLatestBump(channel: TextBasedChannel, botId: string): Promise<{ bumpAt: number; notified: boolean } | null> {
   let before: string | undefined;
+  let latestReminderAt = 0;
   for (let page = 0; page < 5; page += 1) {
     const messages = await channel.messages.fetch({ limit: 100, before });
-    const bumps = [...messages.values()].filter((message) => isBumpMessage(message));
-    if (bumps.length) return Math.max(...bumps.map((message) => message.createdTimestamp));
+    let bumpAt = 0;
+    for (const message of messages.values()) {
+      if (message.author.id === botId && message.content === bumpReminderContent()) {
+        latestReminderAt = Math.max(latestReminderAt, message.createdTimestamp);
+      }
+      if (isBumpMessage(message)) bumpAt = Math.max(bumpAt, message.createdTimestamp);
+    }
+    if (bumpAt) return { bumpAt, notified: latestReminderAt > bumpAt };
     const oldest = [...messages.values()].at(-1);
     if (!oldest || messages.size < 100) break;
     before = oldest.id;
@@ -143,11 +157,15 @@ export function startBumpReminder(client: Client): void {
     }
     await syncBumpChannelPermissions(channel, client.user.id)
       .catch((error) => console.error("[BUMP] Falha ao atualizar as permissões do canal:", error));
-    const latestBump = await findLatestBump(channel);
+    const latestBump = await findLatestBump(channel, client.user.id);
     if (!latestBump) {
       console.log(`[BUMP] Nenhum /bump recente encontrado no canal ${config.bumpReminder.channelId}; aguardando o próximo bump.`);
       return;
     }
-    scheduleBumpReminder(client, latestBump);
+    if (latestBump.notified) {
+      notifiedBumpAt = Math.max(notifiedBumpAt, latestBump.bumpAt);
+      return;
+    }
+    scheduleBumpReminder(client, latestBump.bumpAt);
   })().catch((error) => console.error("[BUMP] Falha ao localizar o último bump:", error));
 }
