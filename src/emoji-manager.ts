@@ -76,7 +76,7 @@ export async function setupCustomEmojis(client: Client): Promise<void> {
       ?? guild.emojis.create({ attachment: path.resolve("assets", file), name, reason });
 
     const [empty, full, details, trash, warning, instagram, comment, block, check, verificationStart, aiUser, aiBirthday, aiMemory, aiMention, aiSpontaneous, aiHumor, aiReset, aiClose, lfgSound, customCallAdd, customCallRemove, paginationPrevious, paginationNext] = await Promise.all([
-      ensure("coracao_vazio_galeria_v2", "heart.png", "Ícone branco da galeria"),
+      ensure("coracao_vazio_galeria_v3", "heart.png", "Ícone branco da galeria"),
       ensure("coracao_cheio_branco", "heart-fill.png", "Ícone branco da galeria"),
       ensure("icone_detalhes_branco", "line.png", "Ícone branco da galeria"),
       ensure("icone_lixo_branco", "trash.png", "Ícone branco da galeria"),
