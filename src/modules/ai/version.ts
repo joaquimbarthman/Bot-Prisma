@@ -1,6 +1,8 @@
-export const PRISMA_AI_VERSION = "v3.21";
+export const PRISMA_AI_VERSION = "v3.23";
 
 export const PRISMA_AI_LATEST_UPDATE = [
+  "Os resumos diários com mais de 7 dias viram semanais, e os semanais com mais de 90 dias viram mensais. Os mensais ficam guardados por até 365 dias após o fim do mês.",
+  "A Prisma passou a revisar conversas de dias anteriores para aprender novas gírias leves, abreviações e jeitos de conversar observados em pessoas e dias diferentes.",
   "A Prisma usa o histórico e o vínculo com quem escreveu para interpretar a mensagem. Na resposta, ajusta o afeto, a intimidade e o humor à conversa.",
   "Os emojis das respostas ficam no fim da frase. A Prisma reconhece pedidos como “dá oi pra mim” e responde de forma mais direta a saudações e recados.",
   "Quando falta confirmar uma informação pública importante, a Prisma pesquisa antes de responder. Se faltar um detalhe para identificar o assunto, ela pergunta por esse detalhe.",
@@ -27,6 +29,8 @@ export const PRISMA_AI_LATEST_UPDATE = [
 ] as const;
 
 export const PRISMA_AI_CAPABILITIES = [
+  "Consolidar automaticamente resumos de conversas em registros semanais e mensais.",
+  "Incorporar expressões e estilos de conversa recorrentes quando combinarem com o assunto e o tom do momento.",
   "Cumprimentar quem pediu um oi ou a pessoa indicada no pedido, usando os detalhes da apresentação quando fizer sentido.",
   "Respeitar a configuração de acesso do servidor pelo comando /converstionall.",
   "Usar o pronome escolhido no perfil ou, na ausência dele, um único cargo de pronome.",

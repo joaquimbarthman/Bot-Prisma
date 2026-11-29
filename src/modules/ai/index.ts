@@ -17,6 +17,7 @@ import { awardPrismaReplyBonus } from "../leveling/index.js";
 import { statedBirthday } from "./birthday.js";
 import { callsPrisma, invitesEveryoneReply, isPrismaFollowUp, isSeriousConversation, openTopicFromMessage, openTopics } from "./participation.js";
 import { placeEmojisAtSentenceEnd } from "./reply-format.js";
+import { summarizeCompletedConversationDays } from "./daily-summary.js";
 
 const cooldowns = new Map<string, number>();
 const lastReplies = new Map<string, { channelId: string; at: number }>();
@@ -27,9 +28,23 @@ const dayMs = 24 * 60 * 60_000;
 
 export function startAiCleanup(client: Client): void {
   checkSupabaseConnection().catch((error) => console.error("[SUPABASE] Falha no teste de conexão:", error));
-  cleanupExpired().catch(console.error);
+  let maintainingStorage = false;
+  const maintainConversationStorage = async () => {
+    if (maintainingStorage) return;
+    maintainingStorage = true;
+    try {
+      if (config.prismaAi.enabled) {
+        await summarizeCompletedConversationDays().catch((error) =>
+          console.error("[PRISMA-MEMÓRIA] Falha no fechamento de conversas:", error));
+      }
+      await cleanupExpired();
+    } finally {
+      maintainingStorage = false;
+    }
+  };
+  maintainConversationStorage().catch(console.error);
   setInterval(() => {
-    cleanupExpired().catch(console.error);
+    maintainConversationStorage().catch(console.error);
     for (const [id, topic] of openTopics) if (Date.now() - topic.at > 7 * dayMs) openTopics.delete(id);
     for (const [id, message] of latestChannelMessages) if (Date.now() - message.createdTimestamp > 5 * 60_000) latestChannelMessages.delete(id);
   }, 60 * 60_000).unref();

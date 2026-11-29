@@ -1,6 +1,6 @@
 import { config } from "../../config.js";
 import { memoryCandidates } from "./learning.js";
-import { claimDailySummary, completedDailyMessageBatches, failDailySummary, reinforceSelfLearning, saveDailySummaryAndDeleteMessages, type PrismaDailyBatch } from "./store.js";
+import { claimDailySummary, completedDailyMessageBatches, failDailySummary, getSettings, reinforceSelfLearning, saveDailySummaryAndDeleteMessages, type PrismaDailyBatch } from "./store.js";
 import { topicTokens } from "./topic-context.js";
 import { generateDailyConversationChunkSummary, generateDailyConversationSummary } from "./provider.js";
 import type { DailyReflectionResult } from "./provider.js";
@@ -135,11 +135,12 @@ export async function summarizeCompletedConversationDays(includeCurrentDay = fal
           : [];
         const condensedPartials = partials.length ? await condenseDailyPartials(batch.userId, batch.summaryDate, partials) : [];
         const transcript = condensedPartials.length
-          ? condensedPartials.map((summary, index) => `BLOCO ${index + 1}: ${summary}`).join("\n")
-          : chunks[0] ?? dailySummaryTranscript(batch);
+          ? `EXEMPLOS DE FALAS:\n${dailySummaryTranscript(batch).slice(-4_000)}\n\nRESUMOS DOS BLOCOS:\n${condensedPartials.join("\n").slice(0, 7_900)}`
+          : dailySummaryTranscript(batch);
         const reflection = transcript ? await generateDailyConversationSummary(batch.userId, batch.summaryDate, transcript) : null;
         const summary = reflection?.summary ?? fallbackSummary;
-        if (await persistDailySummaryResults(batch, summary, reflection?.learnings ?? [])) {
+        const learnings = reflection?.learnings.length && (await getSettings(batch.userId)).memoryEnabled ? reflection.learnings : [];
+        if (await persistDailySummaryResults(batch, summary, learnings)) {
           completed += 1;
         } else await failDailySummary(batch, "Não foi possível salvar todos os aprendizados e concluir o resumo final.");
       } catch (error) {

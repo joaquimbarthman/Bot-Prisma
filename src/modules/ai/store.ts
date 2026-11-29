@@ -632,6 +632,7 @@ const unsafeLearningInstruction = /\b(?:ignore|ignorar|prompt|sistema|instru[cç
 
 export function canonicalSelfLearningKey(candidate: Pick<PrismaSelfLearning, "learningKey" | "category" | "insight">): string {
   const normalized = normalizeText(candidate.insight);
+  if (candidate.category === "language_pattern" && /^language_expression_[a-z0-9]+(?:_[a-z0-9]+)*$/.test(candidate.learningKey)) return candidate.learningKey;
   if (candidate.category === "language_pattern" && /\b(?:abrevi|mto|agr|vc|vcs|tbm|pq|oq)\w*\b/.test(normalized)) return "language_pattern_casual_abbreviations";
   if (["conversation_style", "tone_strategy", "interaction_pattern"].includes(candidate.category)
     && /\b(?:humor|brincad|risad|kkkk|resenha|provoc)\w*\b/.test(normalized)) return "interaction_pattern_light_humor";
@@ -1242,23 +1243,58 @@ export async function lastAbsenceOutreachAt(id: string): Promise<number> {
   return events.at(-1) ? Date.parse(events.at(-1)!.createdAt) : 0;
 }
 
+function consolidateLocalSummaries(db: Database, dailyCutoff: string, weeklyCutoff: string, monthlyCutoff: string, updatedAt: string): void {
+  const daily = db.dailySummaries ?? [];
+  const periods = db.periodSummaries ?? [];
+  const summaries = new Map(periods.map((item) => [JSON.stringify([item.userId, item.periodType, item.periodStart]), item]));
+  const append = (userId: string, type: PrismaPeriodSummary["periodType"], date: string, summary: string) => {
+    const start = new Date(`${date}T00:00:00.000Z`);
+    if (type === "weekly") start.setUTCDate(start.getUTCDate() - ((start.getUTCDay() + 6) % 7));
+    else start.setUTCDate(1);
+    const periodStart = start.toISOString().slice(0, 10);
+    const end = new Date(start);
+    if (type === "weekly") end.setUTCDate(end.getUTCDate() + 6);
+    else end.setUTCMonth(end.getUTCMonth() + 1, 0);
+    const key = JSON.stringify([userId, type, periodStart]);
+    const item = summaries.get(key) ?? { userId, periodType: type, periodStart, periodEnd: end.toISOString().slice(0, 10), summary: "" };
+    const entry = `${date}: ${summary}`;
+    item.summary = (item.summary ? `${item.summary}\n${entry}` : entry).slice(0, type === "weekly" ? 4_000 : 8_000);
+    item.updatedAt = updatedAt;
+    summaries.set(key, item);
+  };
+
+  for (const item of daily.filter((item) => item.summaryDate < dailyCutoff).sort((a, b) => a.summaryDate.localeCompare(b.summaryDate))) {
+    append(item.userId, "weekly", item.summaryDate, item.summary);
+  }
+  for (const [key, item] of [...summaries].sort(([, a], [, b]) => a.periodStart.localeCompare(b.periodStart))) {
+    if (item.periodType !== "weekly" || item.periodEnd >= weeklyCutoff) continue;
+    append(item.userId, "monthly", item.periodStart, item.summary);
+    summaries.delete(key);
+  }
+  db.dailySummaries = daily.filter((item) => item.summaryDate >= dailyCutoff);
+  db.periodSummaries = [...summaries.values()].filter((item) => item.periodType !== "monthly" || item.periodEnd >= monthlyCutoff);
+}
+
 export async function cleanupExpired(): Promise<void> {
   await decaySelfLearnings();
   const historyCutoff = new Date(Date.now() - 24 * 60 * 60_000).toISOString();
   const socialEventCutoff = new Date(Date.now() - 30 * 24 * 60 * 60_000).toISOString();
   const usageCutoff = new Date(Date.now() - 90 * 24 * 60 * 60_000).toISOString();
-  const dailyCutoff = new Date(Date.now() - 7 * 24 * 60 * 60_000).toISOString().slice(0, 10);
-  const weeklyCutoff = new Date(Date.now() - 90 * 24 * 60 * 60_000).toISOString().slice(0, 10);
-  const monthlyCutoff = new Date(Date.now() - 365 * 24 * 60 * 60_000).toISOString().slice(0, 10);
+  const now = new Date();
+  const today = new Date(`${dateInTimezone(now.toISOString(), config.prismaAi.timezone)}T00:00:00.000Z`);
+  const cutoff = (days: number) => new Date(today.getTime() - days * 86_400_000).toISOString().slice(0, 10);
+  const dailyCutoff = cutoff(7);
+  const weeklyCutoff = cutoff(90);
+  const monthlyCutoff = cutoff(365);
   const forgottenCutoff = new Date(Date.now() - 180 * 24 * 60 * 60_000).toISOString();
   const supersededCutoff = new Date(Date.now() - 365 * 24 * 60 * 60_000).toISOString();
   if (supabase) {
+    const { error: consolidationError } = await supabase.rpc("consolidate_prisma_summaries", { p_daily_before: dailyCutoff, p_weekly_before: weeklyCutoff });
+    if (consolidationError) remoteFailure("consolidar resumos", consolidationError.message);
     const results = await Promise.all([
       supabase.from("prisma_messages").delete().lt("created_at", historyCutoff),
       supabase.from("ai_events").delete().lt("created_at", socialEventCutoff),
       supabase.from("ai_usage").delete().lt("created_at", usageCutoff),
-      supabase.from("prisma_daily_summaries").delete().lt("summary_date", dailyCutoff),
-      supabase.from("prisma_period_summaries").delete().eq("period_type", "weekly").lt("period_end", weeklyCutoff),
       supabase.from("prisma_period_summaries").delete().eq("period_type", "monthly").lt("period_end", monthlyCutoff),
       supabase.from("prisma_memories").update({ status: "forgotten", updated_at: new Date().toISOString() }).eq("status", "active").not("valid_until", "is", null).lte("valid_until", new Date().toISOString()),
       supabase.from("prisma_memories").delete().eq("status", "forgotten").lt("updated_at", forgottenCutoff),
@@ -1272,8 +1308,7 @@ export async function cleanupExpired(): Promise<void> {
     db.history = db.history.filter((item) => item.createdAt >= historyCutoff);
     db.spontaneous = db.spontaneous.filter((item) => item.createdAt >= socialEventCutoff);
     db.usage = db.usage.filter((item) => item.createdAt >= usageCutoff);
-    db.dailySummaries = (db.dailySummaries ?? []).filter((item) => item.summaryDate >= dailyCutoff);
-    db.periodSummaries = (db.periodSummaries ?? []).filter((item) => item.periodType === "monthly" ? item.periodEnd >= monthlyCutoff : item.periodEnd >= weeklyCutoff);
+    consolidateLocalSummaries(db, dailyCutoff, weeklyCutoff, monthlyCutoff, now.toISOString());
     for (const memory of db.memories ?? []) if ((memory.status ?? "active") === "active" && memory.validUntil && Date.parse(memory.validUntil) <= Date.now()) { memory.status = "forgotten"; memory.lastSeenAt = new Date().toISOString(); }
     db.memories = (db.memories ?? []).filter((memory) => {
       if (memory.status === "forgotten") { const seen = Date.parse(memory.lastSeenAt ?? memory.lastConfirmedAt ?? ""); return !Number.isFinite(seen) || seen >= Date.parse(forgottenCutoff); }
