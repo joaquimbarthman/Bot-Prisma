@@ -4,7 +4,7 @@ import { config, validateConfig } from "./config.js";
 import { setupCustomEmojis } from "./emoji-manager.js";
 import { handleGalleryInteraction, handleGalleryMessage, refreshGalleryButtons } from "./modules/gallery/index.js";
 import { startHealthServer } from "./health-server.js";
-import { handleModerationButton, handleModerationCommand, handleModerationMessage } from "./modules/moderation/moderation-feature.js";
+import { handleAntiSpam, handleModerationButton, handleModerationCommand, handleModerationMessage } from "./modules/moderation/moderation-feature.js";
 import { handleAiInteraction, handleAiMessage, startAiCleanup } from "./modules/ai/index.js";
 import { handleVerificationInteraction, handleVerificationMessage, startVerificationModule } from "./modules/verification/index.js";
 import { handleReportInteraction, startReportModule } from "./modules/reports/index.js";
@@ -131,6 +131,9 @@ client.on(Events.GuildMemberRemove, async (member) => {
 client.on(Events.MessageCreate, async (message) => {
   let activeFeature: PublicFeature = "system";
   try {
+    activeFeature = "moderation";
+    if (await handleAntiSpam(message)) return;
+    activeFeature = "system";
     if (message.channelId === config.bumpReminder.channelId) {
       await handleBumpMessage(client, message)
         .catch((error) => console.error(`[BUMP] Falha ao processar mensagem ${message.id}:`, error));

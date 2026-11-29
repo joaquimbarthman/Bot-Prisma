@@ -9,6 +9,101 @@ import { forgiveMember, punishMember } from "./punishment-role.js";
 
 const BAN_DELETE_MESSAGE_SECONDS = 48 * 60 * 60;
 const DISCORD_USER_ID = /^\d{17,20}$/;
+const SPAM_WINDOW_MS = 5_000;
+const SPAM_MESSAGE_LIMIT = 6;
+const SPAM_DELETE_MESSAGE_SECONDS = 24 * 60 * 60;
+const recentSpamMessages = new Map<string, Map<string, number>>();
+const spamBansInProgress = new Set<string>();
+
+setInterval(() => {
+  const cutoff = Date.now() - SPAM_WINDOW_MS;
+  for (const [key, messages] of recentSpamMessages) {
+    for (const [id, timestamp] of messages) {
+      if (timestamp <= cutoff) messages.delete(id);
+    }
+    if (messages.size === 0) recentSpamMessages.delete(key);
+  }
+}, SPAM_WINDOW_MS).unref();
+
+export async function handleAntiSpam(message: Message): Promise<boolean> {
+  if (!message.inGuild() || message.author.bot || message.webhookId || message.system) return false;
+  if (config.guildId && message.guildId !== config.guildId) return false;
+  if (config.ignoreAdministrators && message.member?.permissions.has(PermissionFlagsBits.Administrator)) return false;
+
+  const key = `${message.guildId}:${message.author.id}`;
+  if (spamBansInProgress.has(key)) return true;
+
+  const cutoff = Date.now() - SPAM_WINDOW_MS;
+  if (message.createdTimestamp <= cutoff) return false;
+  const messages = recentSpamMessages.get(key) ?? new Map<string, number>();
+  for (const [id, timestamp] of messages) {
+    if (timestamp <= cutoff) messages.delete(id);
+  }
+  messages.set(message.id, message.createdTimestamp);
+  recentSpamMessages.set(key, messages);
+  if (messages.size < SPAM_MESSAGE_LIMIT) return false;
+
+  recentSpamMessages.delete(key);
+  spamBansInProgress.add(key);
+  const reason = `${SPAM_MESSAGE_LIMIT} mensagens em menos de ${SPAM_WINDOW_MS / 1_000} segundos no servidor.`;
+  let banned = false;
+  try {
+    const member = message.member ?? await message.guild.members.fetch(message.author.id);
+    if (!member.bannable) throw new Error("Verifique a permissão Banir membros e a hierarquia de cargos.");
+    await member.ban({ deleteMessageSeconds: SPAM_DELETE_MESSAGE_SECONDS, reason: `Anti-spam: ${reason}` });
+    banned = true;
+  } catch (error) {
+    console.error(`[ANTI-SPAM] Falha ao banir ${message.author.id} no servidor ${message.guildId}:`, error);
+  }
+
+  try {
+    const channel = config.modLogChannelId
+      ? await message.guild.channels.fetch(config.modLogChannelId)
+      : message.guild.channels.cache.find((candidate) => candidate.name === "logs-prisma" && candidate.isSendable());
+    if (!channel?.isSendable()) throw new Error("Canal de logs indisponível neste servidor.");
+    const timestamp = Math.floor(Date.now() / 1_000);
+    await channel.send({
+      flags: MessageFlags.IsComponentsV2,
+      allowedMentions: { parse: [] },
+      components: [
+        {
+          type: ComponentType.Container,
+          components: [{
+            type: ComponentType.Section,
+            components: [{
+              type: ComponentType.TextDisplay,
+              content: `## Ocorrência de moderação\n-# A Prisma detectou uma rajada de mensagens de <@${message.author.id}>.\n\n-# Central de Segurança • <t:${timestamp}:t>`,
+            }],
+            accessory: {
+              type: ComponentType.Thumbnail,
+              media: { url: message.author.displayAvatarURL({ size: 256, forceStatic: true }) },
+              description: `Foto de ${message.author.username}`,
+            },
+          }],
+        },
+        {
+          type: ComponentType.Container,
+          components: [{
+            type: ComponentType.TextDisplay,
+            content: `**Membro**\n<@${message.author.id}> (\`${message.author.id}\`)\n\n**Canal do disparo**\n<#${message.channelId}>\n\n**Motivo**\n${reason}`,
+          }],
+        },
+        {
+          type: ComponentType.Container,
+          components: [{
+            type: ComponentType.TextDisplay,
+            content: `**Ação**\n${banned ? "Banimento automático com remoção das mensagens das últimas 24 horas no servidor." : "Falha ao aplicar o banimento. Verifique as permissões e a hierarquia de cargos."}`,
+          }],
+        },
+      ],
+    });
+  } catch (error) {
+    console.error(`[ANTI-SPAM] Falha ao registrar ocorrência de ${message.author.id}:`, error);
+  } finally {
+    spamBansInProgress.delete(key);
+  }
+  return banned;
+}
 
 function banConfirmation(user: User): string {
   return `**${escapeMarkdown(user.username)}** foi banido do servidor. As mensagens enviadas por essa conta nas últimas 48 horas foram removidas.`;
