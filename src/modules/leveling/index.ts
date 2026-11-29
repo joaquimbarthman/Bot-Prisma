@@ -351,7 +351,7 @@ async function handleHackGame(message: Message<true>, command: "!hack" | "!anti"
   });
   await Promise.allSettled([
     message.reply({
-      content: `<@${target.id}> foi hackeado com sucesso!`,
+      content: `**<@${target.id}>** foi hackeado com sucesso! Use \`!anti\` para se proteger de roubos de XP.`,
       files: card ? [new AttachmentBuilder(card, { name: "prismoria-hack.png" })] : [],
       allowedMentions: { parse: [], users: [target.id], repliedUser: false },
     }),
