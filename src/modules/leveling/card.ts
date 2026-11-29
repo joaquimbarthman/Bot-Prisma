@@ -100,7 +100,7 @@ export function levelUpCardSvg(values: {
   <image x="32" y="30" width="88" height="88" href="${values.avatarDataUrl}" clip-path="url(#avatar)" preserveAspectRatio="xMidYMid slice"/>
   <text x="142" y="67" fill="#FFF1F8" font-family="Arial, sans-serif" font-size="25" font-weight="700">${memberName}</text>
   <text x="142" y="97" fill="#E9C4D5" font-family="Arial, sans-serif" font-size="17">${rewardSummary}</text>
-  <text x="550" y="43" text-anchor="middle" fill="#F8BEDA" font-family="Arial, sans-serif" font-size="10" font-weight="700" letter-spacing="1">NÍVEL AUMENTADO</text>
+  <text x="550" y="43" text-anchor="middle" fill="#F8BEDA" font-family="Arial, sans-serif" font-size="10" font-weight="700" letter-spacing="1">NÍVEL OBTIDO</text>
   <text x="550" y="108" text-anchor="middle" fill="url(#pink)" font-family="Arial, sans-serif" font-size="62" font-weight="700">${values.rewardLevel}</text>
   <path d="M630 25h4v4h4v4h-4v4h-4v-4h-4v-4h4Z" fill="#FFD8EB" opacity=".65"/>
   <rect x="12" y="150" width="636" height="50" rx="12" fill="none" stroke="#FFD8EB" stroke-opacity=".25"/>
