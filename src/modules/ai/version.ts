@@ -1,6 +1,8 @@
-export const PRISMA_AI_VERSION = "v3.19";
+export const PRISMA_AI_VERSION = "v3.21";
 
 export const PRISMA_AI_LATEST_UPDATE = [
+  "A Prisma usa o histórico e o vínculo com quem escreveu para interpretar a mensagem. Na resposta, ajusta o afeto, a intimidade e o humor à conversa.",
+  "Os emojis das respostas ficam no fim da frase. A Prisma reconhece pedidos como “dá oi pra mim” e responde de forma mais direta a saudações e recados.",
   "Quando falta confirmar uma informação pública importante, a Prisma pesquisa antes de responder. Se faltar um detalhe para identificar o assunto, ela pergunta por esse detalhe.",
   "As iniciativas de conversa e a memória vêm ligadas por padrão. O painel ficou mais simples e a memória ainda pode ser pausada pelo chat.",
   "A Prisma responde quando o nome dela aparece em qualquer parte da mensagem, inclusive em menções casuais.",
@@ -25,9 +27,10 @@ export const PRISMA_AI_LATEST_UPDATE = [
 ] as const;
 
 export const PRISMA_AI_CAPABILITIES = [
+  "Cumprimentar quem pediu um oi ou a pessoa indicada no pedido, usando os detalhes da apresentação quando fizer sentido.",
   "Respeitar a configuração de acesso do servidor pelo comando /converstionall.",
   "Usar o pronome escolhido no perfil ou, na ausência dele, um único cargo de pronome.",
-  "Conversar de forma casual, direta e bem-humorada, compreender o contexto e adaptar o tom a cada pessoa.",
+  "Interpretar a intenção e as referências com o contexto disponível e adaptar o tom ao vínculo com quem escreveu.",
   "Lembrar preferências e informações úteis sem misturar conversas entre pessoas.",
   "Manter uma relação individual que evolui conforme as interações.",
   "Pesquisar fatos públicos incertos, ausentes ou que possam ter mudado e avisar quando uma informação importante ficar sem confirmação.",

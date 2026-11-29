@@ -16,6 +16,7 @@ import { analyzeSocialTreatment } from "./social-reciprocity.js";
 import { awardPrismaReplyBonus } from "../leveling/index.js";
 import { statedBirthday } from "./birthday.js";
 import { callsPrisma, invitesEveryoneReply, isPrismaFollowUp, isSeriousConversation, openTopicFromMessage, openTopics } from "./participation.js";
+import { placeEmojisAtSentenceEnd } from "./reply-format.js";
 
 const cooldowns = new Map<string, number>();
 const lastReplies = new Map<string, { channelId: string; at: number }>();
@@ -150,10 +151,15 @@ function requestedPlainUsernames(content: string): string[] {
     .slice(0, 3);
 }
 
-function requestedRecipientUsernames(content: string): string[] {
+export function requestsGreetingToSpeaker(content: string): boolean {
+  return /\b(?:de|da|diga|diz|fale|fala|manda|mande)\s+(?:um\s+)?(?:oi+|ola|bom dia|boa tarde|boa noite)\s+(?:pra|para|a)\s+mim\b/u.test(normalized(content));
+}
+
+export function requestedRecipientUsernames(content: string): string[] {
   if (!requestsDirectMention(content)) return [];
-  return [...content.matchAll(/\b(?:para|pra)\s+\*{0,2}@?([a-z0-9_.]{2,32})/gi)]
+  return [...content.matchAll(/\b(?:para|pra|pro)\s+\*{0,2}(?:@|(?!(?:mim|voce|você|vc|ele|ela|eles|elas|nos|nós|gente|todo|todos|geral)\b))([a-z0-9_][a-z0-9_.]{1,31})(?![a-z0-9_.])/gi)]
     .map((match) => match[1])
+    .map((name) => name.replace(/\.+$/, ""))
     .filter((name, index, values) => values.indexOf(name) === index)
     .slice(0, 3);
 }
@@ -335,7 +341,7 @@ async function sendInitiative(message: Message<true>, mode: Initiative, detail?:
       await addSpontaneous(channelKey);
       const sendingSettings = await getSettings(id);
       if (!stillRelevant() || !sendingSettings[initiativePreference[mode]] || (mode === "absence" && !sendingSettings.memoryEnabled)) return;
-      await message.reply({ content: generated.reply, allowedMentions: { parse: [], repliedUser: false } });
+      await message.reply({ content: placeEmojisAtSentenceEnd(generated.reply), allowedMentions: { parse: [], repliedUser: false } });
       if (mode === "absence") openTopics.delete(id);
     });
   } finally {
@@ -470,6 +476,7 @@ async function processAiMessage(client: Client, message: Message): Promise<boole
       currentAuthorName: currentTurn.speakerName,
       currentAuthorId: currentTurn.speakerId,
       currentTurn,
+      greetingToSpeaker: requestsGreetingToSpeaker(content),
       learnedProfile,
       relevantMemories,
       selfLearnings,
@@ -515,10 +522,10 @@ async function processAiMessage(client: Client, message: Message): Promise<boole
       .filter((id) => id !== client.user?.id && !allowedMentionUserIds.includes(id));
     const contextUsersForNames = await resolveContextUserNames(message, contextUserIds);
     const unmentionableUsers = [...new Map([...unavailableCurrentMentions, ...requestedResolution.unmentionableUsers, ...contextUsersForNames].map((user) => [user.id, user])).values()];
-    const recipientUsernames = requestedRecipientUsernames(message.cleanContent);
+    const recipientUsernames = requestedMentionUserIds.length ? [] : requestedRecipientUsernames(content);
     const fallbackUsernames = [...new Set([
       ...requestedPlainUsernames(content),
-      ...(unmentionableUsers.length || requestedMentionUserIds.length === 0 ? recipientUsernames : []),
+      ...recipientUsernames,
     ])];
     if (requestsDirectMention(content)) {
       console.log(`[PRISMA-IA] Menções de usuário autorizadas para ${message.author.id}: ${allowedMentionUserIds.join(", ") || "nenhuma"}.`);
@@ -533,12 +540,14 @@ async function processAiMessage(client: Client, message: Message): Promise<boole
     if (!generated.reply && replyContext.continuationCandidate) return false;
     let answer = suppressUnrequestedSelfActivity(generated.reply, asksWhatPrismaIsDoing(content)) || "entendi.";
     if (!answer) throw new Error("Resposta vazia.");
-    if (requestsDirectMention(content)) {
+    if (requestsDirectMention(content) && !replyContext.greetingToSpeaker
+      && !generated.messageUnderstanding.needsClarification && generated.messageUnderstanding.confidence > 0) {
       const unavailableRecipient = requestedResolution.unmentionableUsers[0]?.username;
       const mentionableRecipientId = requestedMentionUserIds.find((id) => allowedMentionUserIds.includes(id));
       const recipient = unavailableRecipient ?? (mentionableRecipientId ? `<@${mentionableRecipientId}>` : recipientUsernames[0]);
       answer = includeRequestedRecipient(answer, recipient, recipientUsernames[0]);
     }
+    answer = placeEmojisAtSentenceEnd(answer);
     const unsafeOutput = localModeration(answer).flagged;
     if (unsafeOutput) {
       console.warn("[PRISMA-IA] Saída bloqueada pelo filtro determinístico.");

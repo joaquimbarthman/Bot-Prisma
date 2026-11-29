@@ -12,6 +12,11 @@ const DISCORD_USER_ID = /^\d{17,20}$/;
 const SPAM_WINDOW_MS = 5_000;
 const SPAM_MESSAGE_LIMIT = 6;
 const SPAM_DELETE_MESSAGE_SECONDS = 24 * 60 * 60;
+const spamLogDateTime = new Intl.DateTimeFormat("pt-BR", {
+  timeZone: "America/Sao_Paulo",
+  dateStyle: "short",
+  timeStyle: "short",
+});
 const recentSpamMessages = new Map<string, Map<string, number>>();
 const spamBansInProgress = new Set<string>();
 
@@ -61,7 +66,7 @@ export async function handleAntiSpam(message: Message): Promise<boolean> {
       ? await message.guild.channels.fetch(config.modLogChannelId)
       : message.guild.channels.cache.find((candidate) => candidate.name === "logs-prisma" && candidate.isSendable());
     if (!channel?.isSendable()) throw new Error("Canal de logs indisponível neste servidor.");
-    const timestamp = Math.floor(Date.now() / 1_000);
+    const timestamp = spamLogDateTime.format().replace(", ", " ・ ");
     await channel.send({
       flags: MessageFlags.IsComponentsV2,
       allowedMentions: { parse: [] },
@@ -72,7 +77,7 @@ export async function handleAntiSpam(message: Message): Promise<boolean> {
             type: ComponentType.Section,
             components: [{
               type: ComponentType.TextDisplay,
-              content: `## Ocorrência de moderação\n-# A Prisma detectou uma rajada de mensagens de <@${message.author.id}>.\n\n-# Central de Segurança • <t:${timestamp}:t>`,
+              content: `## Ocorrência de moderação\n-# A Prisma detectou uma rajada de mensagens de <@${message.author.id}>.\n\n-# Registrado em ${timestamp}`,
             }],
             accessory: {
               type: ComponentType.Thumbnail,
