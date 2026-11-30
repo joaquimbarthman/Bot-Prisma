@@ -38,6 +38,8 @@ Preencha `OPENAI_API_KEY` para ativar a análise de assédio, ameaças e discurs
 
 O módulo da Prisma fica em `src/modules/ai/`. Com `PRISMA_AI_ENABLED=true` e `AI_MULTICHANNEL_ENABLED=true` (padrão do modo de canais), a Prisma pode conversar em canais comunitários públicos ou acessíveis ao cargo `VERIFIED_ROLE_ID`. Mantenha `AI_GENERAL_CHANNEL_ID` para aniversários e integrações que usam o chat principal. Para voltar a conversar apenas nesse canal e em seus tópicos públicos elegíveis, defina `AI_MULTICHANNEL_ENABLED=false` e reinicie o bot.
 
+Nas calls comunitárias elegíveis, a Prisma responde pelo chat de texto. No canal definido em `LFG_CHANNEL_ID`, ela responde à mensagem atual sem consultar ou gravar o histórico do canal.
+
 `/converstionall on/off` controla quem pode conversar. Com **Gerenciar Servidor**, use `/prismachannel block canal:#canal`, `/prismachannel unblock canal:#canal` e `/prismachannel list` para administrar bloqueios. Bloquear um canal pai também bloqueia seus tópicos. As regras de segurança continuam valendo após remover um bloqueio manual. Use `AI_RESTRICTED_CHANNEL_IDS` com IDs de canais ou categorias separados por vírgula para excluir espaços adicionais.
 
 Os bloqueios ficam em `DATA_DIR/prisma-channels/`. Use disco persistente. O cache e o cancelamento de respostas em andamento pertencem ao processo do bot, por isso a operação imediata pressupõe uma única instância. Os comandos são registrados na inicialização. Rode `npm run build` e `npm start` para publicar o novo registro. Com `DISCORD_GUILD_ID`, os comandos são registrados nesse servidor.

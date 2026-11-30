@@ -1,6 +1,8 @@
-export const PRISMA_AI_VERSION = "v3.24";
+export const PRISMA_AI_VERSION = "v3.25";
 
 export const PRISMA_AI_LATEST_UPDATE = [
+  "A Prisma voltou a responder em canais elegíveis que permitem ler o histórico, mesmo quando a categoria só permite visualizar os canais.",
+  "Você pode chamar a Prisma pelo texto das calls comunitárias e no chat de games. No chat de games, ela responde com base na mensagem atual.",
   "A Prisma pode conversar em vários canais permitidos ao mesmo tempo, mantendo o assunto de cada chat separado. A administração pode bloquear ou desbloquear canais pelo /prismachannel.",
   "Os resumos diários com mais de 7 dias viram semanais, e os semanais com mais de 90 dias viram mensais. Os mensais ficam guardados por até 365 dias após o fim do mês.",
   "A Prisma passou a revisar conversas de dias anteriores para aprender novas gírias leves, abreviações e jeitos de conversar observados em pessoas e dias diferentes.",
@@ -30,7 +32,7 @@ export const PRISMA_AI_LATEST_UPDATE = [
 ] as const;
 
 export const PRISMA_AI_CAPABILITIES = [
-  "Conversar em canais e tópicos elegíveis, com contexto separado por chat e acesso controlado pelo /prismachannel.",
+  "Conversar em canais, tópicos e no chat de texto de calls comunitárias elegíveis, com acesso controlado pelo /prismachannel.",
   "Reconhecer a mesma pessoa em canais diferentes e usar preferências pessoais quando a origem da memória permite o compartilhamento.",
   "Consolidar automaticamente resumos de conversas em registros semanais e mensais.",
   "Incorporar expressões e estilos de conversa recorrentes quando combinarem com o assunto e o tom do momento.",

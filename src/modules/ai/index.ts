@@ -18,7 +18,7 @@ import { statedBirthday } from "./birthday.js";
 import { callsPrisma, invitesEveryoneReply, isPrismaFollowUp, isSeriousConversation, openTopicFromMessage, openTopics, clearOpenTopicsForUser } from "./participation.js";
 import { placeEmojisAtSentenceEnd } from "./reply-format.js";
 import { summarizeCompletedConversationDays } from "./daily-summary.js";
-import { currentAudience, handlePrismaChannelCommand, mayAcceptConversation } from "./channel-policy.js";
+import { currentAudience, handlePrismaChannelCommand, isLiveOnlyGameChat, mayAcceptConversation } from "./channel-policy.js";
 import { cancelChannelTurns, cancelOtherUserTurns, ConversationAccess, PrismaChannelUnavailable } from "./conversation-access.js";
 import { conversationChannelKey, schedulePrismaTurn } from "./conversation-scheduler.js";
 import { SpontaneousReservationLedger } from "./spontaneous-quota.js";
@@ -381,6 +381,7 @@ type Initiative = "spontaneous" | "activity" | "absence";
 const initiativePreference = { spontaneous: "spontaneousInteractions", activity: "activityComments", absence: "topicFollowUps" } as const;
 
 function queueInitiative(message: Message<true>, mode: Initiative, detail?: string): void {
+  if (isLiveOnlyGameChat(message.channel)) return;
   const key = conversationChannelKey(message.guildId, message.channelId);
   if (!currentAudience(message.channel) || (!pendingInitiatives.has(key) && pendingInitiatives.size >= 128)) return;
   clearTimeout(pendingInitiatives.get(key)?.timer);
@@ -454,7 +455,8 @@ async function processAiMessage(client: Client, message: Message<true>, access: 
   if (!config.prismaAi.enabled || !client.user || !message.inGuild() || !message.member || message.author.bot || !message.content) return false;
   const key = localKey(message);
   const origin = { guildId: message.guildId, channelId: message.channelId, audience: access.audience! };
-  const reference = message.reference?.messageId && message.reference.channelId === message.channelId
+  const liveOnly = isLiveOnlyGameChat(message.channel);
+  const reference = !liveOnly && message.reference?.messageId && message.reference.channelId === message.channelId
     ? await message.fetchReference().catch(() => null) : null;
   const referencedMessage = reference?.channelId === message.channelId && reference.guildId === message.guildId ? reference : null;
   const addressedToPrisma = message.mentions.users.has(client.user.id) || callsPrisma(message.content) || referencedMessage?.author.id === client.user.id;
@@ -462,7 +464,7 @@ async function processAiMessage(client: Client, message: Message<true>, access: 
   const previous = lastReplies.get(key);
   const followUp = !message.reference && !message.mentions.users.size && !!previous && Date.now() - previous.at < 75_000
     && isPrismaFollowUp(message.content, previous.at, message.createdTimestamp);
-  const operatorRuleCommand = message.author.id === config.prismaAi.operatorUserId ? operatorRuleFromMessage(message.content) : null;
+  const operatorRuleCommand = !liveOnly && message.author.id === config.prismaAi.operatorUserId ? operatorRuleFromMessage(message.content) : null;
   if (!addressedToPrisma && !everyone && !followUp && !operatorRuleCommand) {
     const topic = openTopics.get(key);
     if (!/\b(?:consegui|deu certo|j[aá] (?:testei|joguei|terminei)|esquece|deixa pra l[aá])\b/iu.test(message.content)
@@ -515,7 +517,7 @@ async function processAiMessage(client: Client, message: Message<true>, access: 
     return true;
   }
   const birthday = statedBirthday(message.content);
-  if (birthday && birthday !== settings.birthday && (origin.audience === "public" || message.channelId === config.prismaAi.generalChannelId)) {
+  if (!liveOnly && birthday && birthday !== settings.birthday && (origin.audience === "public" || message.channelId === config.prismaAi.generalChannelId)) {
     try {
       settings = await withPrismaConversation(message.author.id, async () => {
         await access.check();
@@ -542,7 +544,7 @@ async function processAiMessage(client: Client, message: Message<true>, access: 
   }
   await access.check();
   const previousTopic = openTopics.get(key);
-  const currentTopic = settings.memoryEnabled ? openTopicFromMessage(message.content) : undefined;
+  const currentTopic = !liveOnly && settings.memoryEnabled ? openTopicFromMessage(message.content) : undefined;
   if (currentTopic) remember(openTopics, key, { channelId: message.channelId, text: currentTopic, at: Date.now() });
   else if (/\b(?:consegui|deu certo|esquece|deixa pra l[aá]|n[aã]o vou mais)\b/iu.test(message.content)) openTopics.delete(key);
   const last = cooldowns.get(key) ?? 0;
@@ -584,13 +586,14 @@ async function processAiMessage(client: Client, message: Message<true>, access: 
   const prismaState = await services.getPrismaState(message.author.id);
   const socialTreatment = analyzeSocialTreatment(content, prismaState.relationship.attitudeScore);
   const contextNeeds = determineContextNeeds(content, { hasReply: !!message.reference?.messageId, mentionsOtherUser: message.mentions.users.some((user) => user.id !== client.user?.id && user.id !== message.author.id) });
-  const { learnedProfile, relevantMemories, emotionalState, selfLearnings } = await services.buildPrismaPersonalContext(message.author.id, settings, content, contextNeeds, {
+  const { learnedProfile, relevantMemories, emotionalState, selfLearnings } = await services.buildPrismaPersonalContext(message.author.id,
+    liveOnly ? { ...settings, memoryEnabled: false } : settings, content, contextNeeds, {
     guild: message.guild, origin, access,
   });
   const rememberedNickname = relevantMemories.find(item => item.memoryKey?.endsWith(":nickname"))?.content
     .replace(/^Prefere ser chamado\(a\) de /, "").replace(/\.$/, "");
   const replySettings = { ...settings, nickname: preferredNickname || settings.nickname || rememberedNickname || "" };
-  const history = settings.memoryEnabled
+  const history = liveOnly ? [] : settings.memoryEnabled
     ? await services.recentHistory(message.author.id, message.channelId, config.prismaAi.historyMaxMessages, config.prismaAi.historyMaxChars, origin)
     : await temporaryConversationHistory(message, client.user?.id);
   const currentPresence = message.guild?.presences.cache.get(message.author.id) ?? message.member.presence;
@@ -641,7 +644,7 @@ async function processAiMessage(client: Client, message: Message<true>, access: 
   }
   const mentionNeedsChannel = requestsDirectMention(content) && /\b(?:ele|ela|esse|essa|dele|dela)\b/iu.test(content);
   const musicResearchNeeded = needsMusicResearch(content, history);
-  if (contextNeeds.channelContext || followUp || needsChannelContext(message) || mentionNeedsChannel || musicResearchNeeded) {
+  if (!liveOnly && (contextNeeds.channelContext || followUp || needsChannelContext(message) || mentionNeedsChannel || musicResearchNeeded)) {
     let channelContext = await recentChannelContext(message);
     if (contextNeeds.expandedChannelContext) channelContext = await expandedChannelContext(message) || channelContext;
     if (channelContext) replyContext.channelExcerpt = channelContext;
@@ -715,6 +718,7 @@ async function processAiMessage(client: Client, message: Message<true>, access: 
   // A autorização pertence a uma única resposta; descarte explícito após o envio.
   allowedMentionUserIds.length = 0;
   replyContext.allowedMentionUserIds = [];
+  if (liveOnly) return true;
   try {
     await withPrismaConversation(message.author.id, async () => {
       await access.check();

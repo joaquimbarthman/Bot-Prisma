@@ -4,8 +4,12 @@ import { readGuildChannelBlocks, withPrismaConversation, writeGuildChannelBlocks
 
 export const prismaChannelTypes = [
   ChannelType.GuildText, ChannelType.GuildAnnouncement, ChannelType.GuildForum, ChannelType.GuildMedia,
-  ChannelType.PublicThread, ChannelType.AnnouncementThread, ChannelType.PrivateThread,
+  ChannelType.PublicThread, ChannelType.AnnouncementThread, ChannelType.PrivateThread, ChannelType.GuildVoice,
 ] as const;
+
+export function isLiveOnlyGameChat(channel: GuildBasedChannel): boolean {
+  return channel.type === ChannelType.GuildText && channel.id === config.lfg.channelId;
+}
 
 export type ChannelAudience = "public" | "verified" | "adult-public" | "adult-verified";
 const cache = new Map<string, { expires: number; blocks: ReadonlySet<string> }>();
@@ -40,24 +44,41 @@ export function channelAudience(channel: GuildBasedChannel): ChannelAudience | n
   const parent = thread ? channel.parent : channel;
   if (!parent || !("permissionOverwrites" in parent) || !("nsfw" in parent)) return null;
   if (!prismaChannelTypes.includes(parent.type as typeof prismaChannelTypes[number])) return null;
+  const voiceChat = parent.type === ChannelType.GuildVoice;
   if (parent.parentId && !parent.parent) return null;
   if ([channel.id, parent.id, parent.parentId].some(id => id && restricted.has(id))) return null;
   // Tickets e verificações individuais usam permissões explícitas para o solicitante.
   const me = channel.guild.members.me;
   if (!me || [parent, parent.parent].some(place => place?.permissionOverwrites.cache.some(overwrite =>
     overwrite.type === OverwriteType.Member && overwrite.id !== me.id &&
-    (overwrite.allow.has(PermissionFlagsBits.ViewChannel) || overwrite.deny.has(PermissionFlagsBits.ViewChannel)),
+    (overwrite.allow.has(PermissionFlagsBits.ViewChannel, false)
+      || (!voiceChat && overwrite.deny.has(PermissionFlagsBits.ViewChannel, false))),
   ))) return null;
   const everyone = channel.guild.roles.everyone;
-  const canRead = (role: Parameters<typeof parent.permissionsFor>[0]): boolean =>
-    [parent, parent.parent].every(place => !place || place.permissionsFor(role, false)
-      ?.has([PermissionFlagsBits.ViewChannel, PermissionFlagsBits.ReadMessageHistory], false) === true);
+  const liveOnly = isLiveOnlyGameChat(channel);
+  const readPermissions = liveOnly ? [PermissionFlagsBits.ViewChannel]
+    : voiceChat ? [PermissionFlagsBits.ViewChannel, PermissionFlagsBits.ReadMessageHistory, PermissionFlagsBits.Connect]
+      : [PermissionFlagsBits.ViewChannel, PermissionFlagsBits.ReadMessageHistory];
+  const canRead = (role: Parameters<typeof parent.permissionsFor>[0]): boolean => {
+    // A categoria precisa ser visível. Um canal dessincronizado define seu próprio acesso ao histórico.
+    return (!parent.parent || parent.parent.permissionsFor(role, false)?.has(PermissionFlagsBits.ViewChannel, false) === true)
+      && parent.permissionsFor(role, false)?.has(readPermissions, false) === true;
+  };
   const isPublic = canRead(everyone);
   const verified = channel.guild.roles.cache.get(config.verification.verifiedRoleId);
   const sendPermission = thread ? PermissionFlagsBits.SendMessagesInThreads : PermissionFlagsBits.SendMessages;
   const communityRoles = [everyone, verified].filter(role => role && !role.permissions.any(
     [PermissionFlagsBits.Administrator, PermissionFlagsBits.ManageGuild], false));
-  if (!communityRoles.some(role => role && canRead(role) && parent.permissionsFor(role, false)?.has(sendPermission, false))) return null;
+  const canSpeak = communityRoles.some(role => role && canRead(role) && parent.permissionsFor(role, false)?.has(sendPermission, false));
+  const voiceWriter = voiceChat && communityRoles.some(role => role && canRead(role))
+    && parent.permissionOverwrites.cache.some(overwrite => {
+      if (overwrite.type !== OverwriteType.Role || !overwrite.allow.has(sendPermission, false)
+        || overwrite.id === config.verification.staffRoleId || overwrite.id === config.reports.staffRoleId) return false;
+      const role = channel.guild.roles.cache.get(overwrite.id);
+      return !!role && !role.permissions.any([PermissionFlagsBits.Administrator, PermissionFlagsBits.ManageGuild,
+        PermissionFlagsBits.ManageChannels], false) && canRead(role) && parent.permissionsFor(role, false)?.has(sendPermission, false) === true;
+    });
+  if (!canSpeak && !voiceWriter) return null;
   const botPermissions = channel.permissionsFor(me);
   if (!botPermissions?.has([PermissionFlagsBits.ViewChannel, PermissionFlagsBits.ReadMessageHistory,
     sendPermission])) return null;
@@ -96,18 +117,21 @@ export function canReadPrismaChannel(channel: GuildBasedChannel, member: GuildMe
   const currentMember = channel.guild.members.cache.get(member.id) ?? member;
   if (audience.startsWith("adult-") && (!currentMember.roles.cache.some(role => role.name.trim() === "+18")
     || currentMember.roles.cache.some(role => role.name.trim() === "-18"))) return false;
+  const required = isLiveOnlyGameChat(channel) ? [PermissionFlagsBits.ViewChannel]
+    : [PermissionFlagsBits.ViewChannel, PermissionFlagsBits.ReadMessageHistory];
+  if (current?.type === ChannelType.GuildVoice) required.push(PermissionFlagsBits.Connect);
   return channel.guild.id === member.guild.id
-    && current?.permissionsFor(currentMember)?.has([PermissionFlagsBits.ViewChannel, PermissionFlagsBits.ReadMessageHistory], false) === true;
+    && current?.permissionsFor(currentMember)?.has(required, false) === true;
 }
 
 export function canSharePublicMemory(channel: GuildBasedChannel): boolean {
+  if (isLiveOnlyGameChat(channel)) return false;
   const current = channel.guild.channels.cache.get(channel.id);
   const base = current?.isThread() ? current.parent : current;
-  return !!base && "permissionOverwrites" in base && [base, base.parent].every(place =>
-    !place || !place.permissionOverwrites.cache.some(overwrite =>
-      overwrite.deny.any([PermissionFlagsBits.ViewChannel, PermissionFlagsBits.ReadMessageHistory], false),
-    ),
-  );
+  return !!base && "permissionOverwrites" in base
+    && !base.permissionOverwrites.cache.some(overwrite =>
+      overwrite.deny.any([PermissionFlagsBits.ViewChannel, PermissionFlagsBits.ReadMessageHistory], false))
+    && !base.parent?.permissionOverwrites.cache.some(overwrite => overwrite.deny.has(PermissionFlagsBits.ViewChannel, false));
 }
 
 export function currentAudience(channel: GuildBasedChannel): ChannelAudience | null {

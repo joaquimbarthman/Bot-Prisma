@@ -19,7 +19,7 @@ import type { HistoryItem, PrismaMemory, PrismaMessage, UserSettings } from "../
 let lastId = 7000;
 const nextId = () => String(++lastId);
 const community = new PermissionsBitField([PermissionFlagsBits.ViewChannel, PermissionFlagsBits.ReadMessageHistory,
-  PermissionFlagsBits.SendMessages, PermissionFlagsBits.SendMessagesInThreads]);
+  PermissionFlagsBits.SendMessages, PermissionFlagsBits.SendMessagesInThreads, PermissionFlagsBits.Connect]);
 const noPermissions = new PermissionsBitField();
 type TurnServices = NonNullable<Parameters<typeof handleAiMessage>[2]>;
 
@@ -35,7 +35,7 @@ function fixture() {
   const members = new Collection<string, GuildMember>();
   const roles = { everyone: { id, permissions: community }, cache: new Map([[config.verification.verifiedRoleId, {
     id: config.verification.verifiedRoleId, permissions: community,
-  }]]) };
+  }], [config.prismaAi.accessRoleId, { id: config.prismaAi.accessRoleId, permissions: community }]]) };
   const me = { id: nextId() };
   const guild = { id, name: "Comunidade", description: null, features: [], members: { me, cache: members }, roles,
     channels: { cache: channels, fetch: async (id: string) => channels.get(id) ?? null },
@@ -51,12 +51,21 @@ function fixture() {
     const discordHistory = new Collection<string, Message<true>>();
     const overwrites = new Collection();
     if (visibility === "ticket") overwrites.set(memberId, { id: memberId, type: OverwriteType.Member, allow: community, deny: noPermissions });
+    if (visibility === "voice-role") {
+      overwrites.set(config.prismaAi.accessRoleId, { id: config.prismaAi.accessRoleId, type: OverwriteType.Role, allow: community, deny: noPermissions });
+      overwrites.set("separate-member", { id: "separate-member", type: OverwriteType.Member, allow: noPermissions,
+        deny: new PermissionsBitField(PermissionFlagsBits.ViewChannel) });
+    }
     const value = {
       id, type, guild, guildId: guild.id, parent, parentId: parent?.id, nsfw: false,
       isThread: () => [ChannelType.PublicThread, ChannelType.PrivateThread, ChannelType.AnnouncementThread].includes(type),
       permissionOverwrites: { cache: overwrites },
       permissionsFor: (role: { id: string }) => {
         if (role.id === me.id || role.id === memberId) return community;
+        if (visibility === "voice-role") return role.id === config.prismaAi.accessRoleId ? community
+          : new PermissionsBitField(community).remove(PermissionFlagsBits.SendMessages);
+        if (visibility === "game-no-history") return new PermissionsBitField(community).remove(PermissionFlagsBits.ReadMessageHistory);
+        if (visibility === "visible-category") return new PermissionsBitField(PermissionFlagsBits.ViewChannel);
         return visibility === "public" || (visibility === "verified" && role.id === config.verification.verifiedRoleId)
           ? community : noPermissions;
       },
@@ -151,6 +160,54 @@ test("responde no canal principal e no secundário e aceita retorno ao modo de c
   assert.equal(f.other.sent.length, 1);
   config.prismaAi.multichannel = false;
   assert.equal(await f.send(f.message(f.other)), false);
+});
+
+test("usa o acesso ao histórico do canal quando a categoria é apenas visível", async t => {
+  const f = await setup(t);
+  const category = f.channel(ChannelType.GuildCategory, "visible-category");
+  const main = f.channel(ChannelType.GuildText, "public", category.value);
+  const other = f.channel(ChannelType.GuildText, "public", category.value);
+  const staffCategory = f.channel(ChannelType.GuildCategory, "staff");
+  const staff = f.channel(ChannelType.GuildText, "public", staffCategory.value);
+  const withoutHistory = f.channel(ChannelType.GuildText, "visible-category", category.value);
+  config.prismaAi.generalChannelId = main.value.id;
+  await f.manage("converstionall", "on");
+  assert.equal(await f.send(f.message(main)), true);
+  assert.equal(await f.send(f.message(other)), true);
+  assert.equal(await f.send(f.message(staff)), false);
+  assert.equal(await f.send(f.message(withoutHistory)), false);
+  await f.manage("prismachannel", "block", main.value);
+  assert.equal(await f.send(f.message(main)), false);
+});
+
+test("responde por texto em call comunitária com cargo de escrita e bloqueia calls privadas", async t => {
+  const f = await setup(t);
+  const publicCall = f.channel(ChannelType.GuildVoice, "voice-role");
+  const privateCall = f.channel(ChannelType.GuildVoice, "ticket");
+  await f.manage("converstionall", "on");
+  assert.equal(await f.send(f.message(publicCall)), true);
+  assert.equal(await f.send(f.message(privateCall)), false);
+  await f.manage("prismachannel", "block", publicCall.value);
+  assert.equal(await f.send(f.message(publicCall)), false);
+});
+
+test("o chat de games sem histórico permite resposta sem recuperar ou gravar conversa", async t => {
+  const f = await setup(t);
+  const game = f.channel(ChannelType.GuildText, "game-no-history");
+  const lfgId = config.lfg.channelId;
+  t.after(() => { config.lfg.channelId = lfgId; });
+  config.lfg.channelId = game.value.id;
+  await f.manage("converstionall", "on");
+  f.services.recentHistory = async () => assert.fail("consultou o histórico");
+  const generate = f.services.generateReply!;
+  f.services.generateReply = async (...args) => {
+    assert.deepEqual(args[3], []);
+    assert.equal(args[5]?.channelExcerpt, undefined);
+    return generate(...args);
+  };
+  assert.equal(await f.send(f.message(game, "Prisma, resume essa conversa")), true);
+  assert.deepEqual(f.written, []);
+  assert.deepEqual(f.learned, []);
 });
 
 test("a mesma pessoa pode ter gerações simultâneas, com histórico separado e uma resposta por mensagem", async t => {
