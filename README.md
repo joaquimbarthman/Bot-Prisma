@@ -36,13 +36,19 @@ Preencha `OPENAI_API_KEY` para ativar a análise de assédio, ameaças e discurs
 
 ## Prisma IA
 
-O módulo da Prisma fica em `src/modules/ai/`. A conversa ocorre em `AI_GENERAL_CHANNEL_ID` e segue as regras de acesso do servidor. O menu **Painéis** é publicado no canal `1538026735017394238` na inicialização. Administradores podem republicá-lo com `/configurar-prisma`.
+O módulo da Prisma fica em `src/modules/ai/`. Com `PRISMA_AI_ENABLED=true` e `AI_MULTICHANNEL_ENABLED=true` (padrão do modo de canais), a Prisma pode conversar em canais comunitários públicos ou acessíveis ao cargo `VERIFIED_ROLE_ID`. Mantenha `AI_GENERAL_CHANNEL_ID` para aniversários e integrações que usam o chat principal. Para voltar a conversar apenas nesse canal e em seus tópicos públicos elegíveis, defina `AI_MULTICHANNEL_ENABLED=false` e reinicie o bot.
 
-Com `SUPABASE_URL` e `SUPABASE_SECRET_KEY`, preferências, vínculo, estado emocional, histórico temporário e métricas usam o Supabase. Em instalações novas, execute `supabase/schema.sql`.
+`/converstionall on/off` controla quem pode conversar. Com **Gerenciar Servidor**, use `/prismachannel block canal:#canal`, `/prismachannel unblock canal:#canal` e `/prismachannel list` para administrar bloqueios. Bloquear um canal pai também bloqueia seus tópicos. As regras de segurança continuam valendo após remover um bloqueio manual. Use `AI_RESTRICTED_CHANNEL_IDS` com IDs de canais ou categorias separados por vírgula para excluir espaços adicionais.
+
+Os bloqueios ficam em `DATA_DIR/prisma-channels/`. Use disco persistente. O cache e o cancelamento de respostas em andamento pertencem ao processo do bot, por isso a operação imediata pressupõe uma única instância. Os comandos são registrados na inicialização. Rode `npm run build` e `npm start` para publicar o novo registro. Com `DISCORD_GUILD_ID`, os comandos são registrados nesse servidor.
+
+O menu **Painéis** é publicado no canal `1538026735017394238` na inicialização. Administradores podem republicá-lo com `/configurar-prisma`.
+
+Com `SUPABASE_URL` e `SUPABASE_SECRET_KEY`, preferências, vínculo, estado emocional, histórico temporário e métricas usam o Supabase. Em instalações novas, execute `supabase/schema.sql`. Em instalações existentes, aplique os dois `ALTER TABLE ... ADD COLUMN IF NOT EXISTS` que adicionam `prisma_messages.channel_audience` e `prisma_operator_rules.channel_origin` antes de subir a v3.24. As duas colunas aceitam nulos e preservam registros anteriores. O armazenamento local dispensa essa atualização.
 
 A personalidade-base da Prisma fica em `data/personality/prisma.json` (caminho substituível por `PRISMA_SOUL_PATH`). No painel pessoal, cada membro pode definir apelido e aniversário, ver o vínculo e apagar conversas salvas, memórias e vínculo de uma vez.
 
-`prisma_memories` é a fonte oficial das preferências e estilos aprendidos. `prisma_user_profiles` funciona somente como cache consolidado dessas memórias; configurações escolhidas pela própria pessoa continuam em `user_settings`, e `prisma_relationships` guarda apenas a evolução do vínculo e seus marcos.
+`prisma_memories` é a fonte das preferências e estilos aprendidos. O contexto de uma resposta usa as memórias cuja origem ainda está autorizada. Preferências expressas diretamente pela pessoa em um canal público podem atravessar canais do mesmo servidor. Memórias de canais de acesso limitado, resultados da interpretação contextual e aprendizados de estilo ficam no canal de origem. O perfil aprendido usado pela conversa é montado a partir dessas memórias. Configurações explícitas do painel continuam em `user_settings` e o vínculo numérico continua compartilhado.
 
 Os campos `interests` e `known_preferences` não são persistidos no perfil: são derivados das memórias ativas durante a leitura. A migration converte valores legados em memórias antes de remover os arrays, evitando perda de dados.
 
@@ -50,7 +56,7 @@ Memórias possuem ciclo de vida: somente registros `active` entram no contexto; 
 
 A validade é renovada quando surge nova evidência, e todos os tipos de memória duram no máximo 180 dias desde a confirmação mais recente. Emoções não usam esse prazo porque possuem decaimento próprio.
 
-As conversas salvas em `prisma_messages` expiram após 24 horas. Resumos antigos seguem seus prazos de retenção.
+As conversas salvas em `prisma_messages` expiram após 24 horas. O histórico é selecionado por servidor, canal, usuário e audiência. O fechamento diário processa o conteúdo de cada canal separadamente e conserva a consolidação do diário pessoal. Memórias, históricos, perfis aprendidos e autoaprendizados legados sem origem verificável ficam fora do contexto da conversa. Os registros seguem os prazos de retenção e os controles de exclusão existentes.
 
 Para limitar o crescimento do banco, memórias `forgotten` são removidas 180 dias depois da mudança de status e versões `superseded` são removidas depois de 365 dias. Memórias `active` nunca são apagadas diretamente pela retenção: primeiro vencem e passam para `forgotten`.
 

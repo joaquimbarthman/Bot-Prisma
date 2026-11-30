@@ -86,6 +86,8 @@ export const config = {
   supabaseSecretKey: process.env.SUPABASE_SECRET_KEY?.trim(),
   prismaAi: {
     enabled: boolean("PRISMA_AI_ENABLED", false),
+    multichannel: boolean("AI_MULTICHANNEL_ENABLED", true),
+    restrictedChannelIds: new Set((process.env.AI_RESTRICTED_CHANNEL_IDS ?? "").split(",").map(id => id.trim()).filter(Boolean)),
     generalChannelId: process.env.AI_GENERAL_CHANNEL_ID?.trim(),
     panelChannelId: process.env.AI_PANEL_CHANNEL_ID?.trim(),
     accessRoleId: process.env.AI_ACCESS_ROLE_ID?.trim() || "1538257302606319716",

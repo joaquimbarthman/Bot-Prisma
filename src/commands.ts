@@ -1,6 +1,14 @@
 import { PermissionFlagsBits, SlashCommandBuilder } from "discord.js";
+import { prismaChannelTypes } from "./modules/ai/channel-policy.js";
 
 export const commands = [
+  new SlashCommandBuilder().setName("prismachannel").setDescription("Controla onde a Prisma pode conversar")
+    .setDefaultMemberPermissions(PermissionFlagsBits.ManageGuild)
+    .addSubcommand(command => command.setName("block").setDescription("Bloqueia a conversa no canal")
+      .addChannelOption(option => option.setName("canal").setDescription("Canal a bloquear").addChannelTypes(...prismaChannelTypes).setRequired(true)))
+    .addSubcommand(command => command.setName("unblock").setDescription("Remove o bloqueio manual do canal")
+      .addChannelOption(option => option.setName("canal").setDescription("Canal a desbloquear").addChannelTypes(...prismaChannelTypes).setRequired(true)))
+    .addSubcommand(command => command.setName("list").setDescription("Mostra os canais bloqueados manualmente")),
   new SlashCommandBuilder().setName("perfil-prisma").setDescription("Define como a Prisma chama vc")
     .addStringOption((option) => option.setName("pronome").setDescription("Seu pronome ou uso dos cargos").setRequired(true)
       .addChoices({ name: "ele", value: "ele" }, { name: "ela", value: "ela" }, { name: "elu", value: "elu" }, { name: "Usar cargos", value: "cargos" }))

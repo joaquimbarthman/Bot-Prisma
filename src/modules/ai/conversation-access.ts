@@ -1,0 +1,79 @@
+import type { GuildBasedChannel, GuildMember, Message } from "discord.js";
+import { authorizedAudience, canReadPrismaChannel, canSharePublicMemory, currentAudience, type ChannelAudience } from "./channel-policy.js";
+
+export class PrismaChannelUnavailable extends Error {}
+
+function affected(channel: GuildBasedChannel, guildId: string, channelId: string): boolean {
+  return channel.guild.id === guildId && (channel.id === channelId || (channel.isThread() && channel.parentId === channelId));
+}
+
+const active = new Set<ConversationAccess>();
+
+export function cancelChannelTurns(guildId: string, channelId: string): void {
+  for (const turn of active) turn.cancelIfAffected(guildId, channelId);
+}
+
+export function cancelOtherUserTurns(userId: string, except?: ConversationAccess): void {
+  for (const turn of active) if (turn !== except) turn.cancelIfUser(userId);
+}
+
+export class ConversationAccess {
+  private readonly controller = new AbortController();
+  readonly signal = this.controller.signal;
+  private readonly sources = new Map<GuildBasedChannel, ChannelAudience>();
+  audience?: ChannelAudience;
+
+  constructor(private readonly channel: GuildBasedChannel, private readonly member: GuildMember) {
+    active.add(this);
+  }
+
+  dispose(): void { active.delete(this); }
+
+  get usesOtherChannels(): boolean { return [...this.sources.keys()].some(channel => channel.id !== this.channel.id); }
+
+  cancelIfUser(userId: string): void {
+    if (this.member.id === userId) this.controller.abort();
+  }
+
+  cancelIfAffected(guildId: string, channelId: string): void {
+    if (affected(this.channel, guildId, channelId) || [...this.sources.keys()].some(channel => affected(channel, guildId, channelId))) {
+      this.controller.abort();
+    }
+  }
+
+  async start(): Promise<boolean> {
+    this.audience = await authorizedAudience(this.channel) ?? undefined;
+    return this.allowed();
+  }
+
+  async authorizeMemorySource(channel: GuildBasedChannel, audience: ChannelAudience): Promise<boolean> {
+    if (this.channel.guild.id !== channel.guild.id || !this.audience) return false;
+    // Memórias de espaços com acesso limitado permanecem na origem.
+    if (this.channel.id !== channel.id && (audience !== "public" || !canSharePublicMemory(channel))) return false;
+    if (await authorizedAudience(channel) !== audience || this.signal.aborted || !canReadPrismaChannel(channel, this.member, audience)) return false;
+    this.sources.set(channel, audience);
+    return true;
+  }
+
+  private allowed(): boolean {
+    return !this.signal.aborted && !!this.audience && currentAudience(this.channel) === this.audience
+      && canReadPrismaChannel(this.channel, this.member, this.audience)
+      && [...this.sources].every(([channel, audience]) => currentAudience(channel) === audience && canReadPrismaChannel(channel, this.member, audience)
+        && (channel.id === this.channel.id || canSharePublicMemory(channel)));
+  }
+
+  async check(): Promise<void> {
+    if (!this.signal.aborted) await authorizedAudience(this.channel);
+    this.assertCurrent();
+  }
+
+  async reply(message: Message<true>, options: Parameters<Message<true>["reply"]>[0]): Promise<Message<true>> {
+    await this.check();
+    this.assertCurrent();
+    return message.reply(options);
+  }
+
+  assertCurrent(): void {
+    if (!this.allowed()) throw new PrismaChannelUnavailable();
+  }
+}

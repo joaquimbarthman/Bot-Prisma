@@ -1,4 +1,11 @@
 import type { PrismaMemory } from "./store.js";
+import { memoryOrigin, originPrefix } from "./context-origin.js";
+
+function sameOrigin(a: PrismaMemory, b: PrismaMemory): boolean {
+  const left = memoryOrigin(a.memoryKey);
+  const right = memoryOrigin(b.memoryKey);
+  return left && right ? originPrefix(left) === originPrefix(right) : !left && !right;
+}
 
 export type MemoryPersistenceAction = "SAVE" | "UPDATE" | "MERGE" | "DISCARD";
 export type MemoryCleanupAction = "KEEP" | "MERGE" | "UPDATE" | "DELETE";
@@ -66,7 +73,7 @@ function richer(left: PrismaMemory, right: PrismaMemory): PrismaMemory {
 export function decideMemoryPersistence(candidate: PrismaMemory, existing: PrismaMemory[]): MemoryDecision {
   const validation = validateMemoryCandidate(candidate);
   if (!validation.valid) return { action: "DISCARD", targetIds: [], reason: validation.reason };
-  const active = existing.filter((item) => (item.status ?? "active") === "active");
+  const active = existing.filter((item) => (item.status ?? "active") === "active" && sameOrigin(candidate, item));
   const exactKey = candidate.memoryKey ? active.find((item) => item.memoryKey === candidate.memoryKey) : undefined;
   if (exactKey) {
     const action = polarity(exactKey.content) !== polarity(candidate.content) || normalized(exactKey.content) !== normalized(candidate.content) ? "UPDATE" : "MERGE";
@@ -87,7 +94,7 @@ export function planMemoryCleanup(memories: PrismaMemory[]): MemoryCleanupDecisi
     if (!memory.id || handled.has(memory.id)) continue;
     const validation = validateMemoryCandidate(memory);
     if (!validation.valid) { handled.add(memory.id); decisions.push({ action: "DELETE", memoryIds: [memory.id], reason: validation.reason }); continue; }
-    const related = memories.filter((other) => other.id && other.id !== memory.id && !handled.has(other.id) && other.memoryType === memory.memoryType && ((memory.memoryKey && other.memoryKey === memory.memoryKey) || describesSameFact(memory.content, other.content)));
+    const related = memories.filter((other) => other.id && other.id !== memory.id && !handled.has(other.id) && other.memoryType === memory.memoryType && sameOrigin(memory, other) && ((memory.memoryKey && other.memoryKey === memory.memoryKey) || describesSameFact(memory.content, other.content)));
     if (!related.length) { handled.add(memory.id); decisions.push({ action: "KEEP", memoryIds: [memory.id], reason: "memória útil e sem redundância" }); continue; }
     const group = [memory, ...related]; group.forEach((item) => item.id && handled.add(item.id));
     const newest = [...group].sort((a, b) => Date.parse(b.lastConfirmedAt ?? b.lastSeenAt ?? "") - Date.parse(a.lastConfirmedAt ?? a.lastSeenAt ?? ""))[0];

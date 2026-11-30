@@ -1,9 +1,14 @@
 import { config } from "../../config.js";
+import { createHash } from "node:crypto";
+import type { Client } from "discord.js";
 import { memoryCandidates } from "./learning.js";
-import { claimDailySummary, completedDailyMessageBatches, failDailySummary, getSettings, reinforceSelfLearning, saveDailySummaryAndDeleteMessages, type PrismaDailyBatch } from "./store.js";
+import { canonicalSelfLearningKey, claimDailySummary, completedDailyMessageBatches, failDailySummary, getSettings, reinforceSelfLearning, saveDailySummaryAndDeleteMessages, type PrismaDailyBatch } from "./store.js";
 import { topicTokens } from "./topic-context.js";
 import { generateDailyConversationChunkSummary, generateDailyConversationSummary } from "./provider.js";
 import type { DailyReflectionResult } from "./provider.js";
+import { ConversationAccess, PrismaChannelUnavailable } from "./conversation-access.js";
+import { learningOriginPrefix, originPrefix, type ContextOrigin } from "./context-origin.js";
+import { withPrismaConversation } from "./runtime.js";
 
 let running = false;
 let lastScheduledDate: string | null = null;
@@ -107,44 +112,115 @@ function textBlocks(items: string[], maximumCharacters = 8_000): string[] {
   return blocks;
 }
 
-async function condenseDailyPartials(userId: string, summaryDate: string, partials: string[]): Promise<string[]> {
+async function condenseDailyPartials(userId: string, summaryDate: string, partials: string[], access: ConversationAccess): Promise<string[]> {
   let current = partials;
   while (current.length > 1 && current.join("\n").length > 10_000) {
     const blocks = textBlocks(current);
-    const next = (await Promise.all(blocks.map((block) => generateDailyConversationChunkSummary(userId, summaryDate, block)))).filter((summary): summary is string => !!summary);
+    const next: string[] = [];
+    for (const block of blocks) {
+      await access.check();
+      const summary = await generateDailyConversationChunkSummary(userId, summaryDate, block, access);
+      if (summary) next.push(summary);
+    }
     if (!next.length || next.length >= current.length) break;
     current = next;
   }
   return current;
 }
 
-export async function summarizeCompletedConversationDays(includeCurrentDay = false): Promise<number> {
+export function groupDailyChannels(batch: PrismaDailyBatch): Array<{ origin: ContextOrigin; batch: PrismaDailyBatch }> {
+  const regions = new Map<string, { origin: ContextOrigin; batch: PrismaDailyBatch }>();
+  for (const message of batch.messages) {
+    if (!message.channelAudience) continue;
+    const origin = { guildId: message.guildId, channelId: message.channelId, audience: message.channelAudience };
+    const key = originPrefix(origin);
+    const group: { origin: ContextOrigin; batch: PrismaDailyBatch } = regions.get(key) ?? { origin, batch: { ...batch, messages: [] } };
+    group.batch.messages.push(message);
+    regions.set(key, group);
+  }
+  return [...regions.values()];
+}
+
+async function reflectOnChannel(batch: PrismaDailyBatch, access: ConversationAccess): Promise<DailyReflectionResult | null> {
+  const fallback = buildDailySummary(batch);
+  if (!fallback) return null;
+  const chunks = dailySummaryTranscriptChunks(batch);
+  const partials: string[] = [];
+  if (chunks.length > 1) {
+    for (const chunk of chunks) {
+      await access.check();
+      const partial = await generateDailyConversationChunkSummary(batch.userId, batch.summaryDate, chunk, access);
+      if (partial) partials.push(partial);
+    }
+  }
+  const condensed = partials.length ? await condenseDailyPartials(batch.userId, batch.summaryDate, partials, access) : [];
+  const transcript = condensed.length
+    ? `EXEMPLOS DE FALAS:\n${dailySummaryTranscript(batch).slice(-4_000)}\n\nRESUMOS DOS BLOCOS:\n${condensed.join("\n").slice(0, 7_900)}`
+    : dailySummaryTranscript(batch);
+  await access.check();
+  const reflection = transcript ? await generateDailyConversationSummary(batch.userId, batch.summaryDate, transcript, access) : null;
+  await access.check();
+  return reflection ?? { summary: fallback, learnings: [] };
+}
+
+export async function summarizeCompletedConversationDays(client: Client, includeCurrentDay = false): Promise<number> {
   if (running) return 0;
   running = true;
   try {
     const batches = await completedDailyMessageBatches(config.prismaAi.timezone, new Date(), includeCurrentDay);
     let completed = 0;
     for (const batch of batches) {
-      if (!await claimDailySummary(batch)) continue;
+      const groups = groupDailyChannels(batch);
+      if (!groups.length || !(await getSettings(batch.userId)).memoryEnabled || !await claimDailySummary(batch)) continue;
+      const leases: ConversationAccess[] = [];
       try {
-        const fallbackSummary = buildDailySummary(batch);
-        if (!fallbackSummary) { await failDailySummary(batch, "Sem mensagens da pessoa para resumir."); continue; }
-        const chunks = dailySummaryTranscriptChunks(batch);
-        const partials = chunks.length > 1
-          ? (await Promise.all(chunks.map((chunk) => generateDailyConversationChunkSummary(batch.userId, batch.summaryDate, chunk)))).filter((summary): summary is string => !!summary)
-          : [];
-        const condensedPartials = partials.length ? await condenseDailyPartials(batch.userId, batch.summaryDate, partials) : [];
-        const transcript = condensedPartials.length
-          ? `EXEMPLOS DE FALAS:\n${dailySummaryTranscript(batch).slice(-4_000)}\n\nRESUMOS DOS BLOCOS:\n${condensedPartials.join("\n").slice(0, 7_900)}`
-          : dailySummaryTranscript(batch);
-        const reflection = transcript ? await generateDailyConversationSummary(batch.userId, batch.summaryDate, transcript) : null;
-        const summary = reflection?.summary ?? fallbackSummary;
-        const learnings = reflection?.learnings.length && (await getSettings(batch.userId)).memoryEnabled ? reflection.learnings : [];
-        if (await persistDailySummaryResults(batch, summary, learnings)) {
-          completed += 1;
-        } else await failDailySummary(batch, "Não foi possível salvar todos os aprendizados e concluir o resumo final.");
+        const results: Array<{ batch: PrismaDailyBatch; reflection: DailyReflectionResult; access: ConversationAccess; origin: ContextOrigin }> = [];
+        for (const group of groups) {
+          if (!(await getSettings(batch.userId)).memoryEnabled) break;
+          const guild = client.guilds.cache.get(group.origin.guildId);
+          if (!guild) continue;
+          const channel = guild.channels.cache.get(group.origin.channelId) ?? await guild.channels.fetch(group.origin.channelId).catch(() => null);
+          const member = guild.members.cache.get(batch.userId) ?? await guild.members.fetch(batch.userId).catch(() => null);
+          if (!channel || !member) continue;
+          const access = new ConversationAccess(channel, member);
+          leases.push(access);
+          if (!await access.start() || access.audience !== group.origin.audience) continue;
+          try {
+            const reflection = await reflectOnChannel(group.batch, access);
+            if (reflection) results.push({ ...group, reflection, access });
+          } catch (error) {
+            if (!(error instanceof PrismaChannelUnavailable)) throw error;
+          }
+        }
+        const saved = await withPrismaConversation(batch.userId, async () => {
+          if (!(await getSettings(batch.userId)).memoryEnabled) return false;
+          const included: typeof results = [];
+          for (const result of results) {
+            try { await result.access.check(); } catch (error) {
+              if (error instanceof PrismaChannelUnavailable) continue;
+              throw error;
+            }
+            for (const learning of result.reflection.learnings) {
+              await result.access.check();
+              const id = createHash("sha256").update(canonicalSelfLearningKey(learning)).digest("hex").slice(0, 24);
+              if (!await reinforceSelfLearning({ ...learning, learningKey: learningOriginPrefix(result.origin) + id }, {
+                userId: batch.userId, observedDate: batch.summaryDate,
+              })) return false;
+            }
+            included.push(result);
+          }
+          if (!included.length) return false;
+          for (const result of included) await result.access.check();
+          // O diário pessoal reúne resumos prontos. O histórico bruto foi processado canal a canal.
+          return saveDailySummaryAndDeleteMessages({ ...batch, messages: included.flatMap(result => result.batch.messages) },
+            included.map(result => result.reflection.summary).join(" ").slice(0, 1200));
+        });
+        if (saved) completed += 1;
+        else await failDailySummary(batch, "Sem contexto autorizado ou falha ao salvar o resumo.");
       } catch (error) {
         await failDailySummary(batch, error instanceof Error ? error.message : "Falha inesperada ao resumir o dia.");
+      } finally {
+        for (const lease of leases) lease.dispose();
       }
     }
     if (completed) console.log(`[PRISMA-MEMÓRIA] ${completed} dia(s) resumido(s); mensagens detalhadas removidas.`);

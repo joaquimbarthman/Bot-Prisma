@@ -28,13 +28,13 @@ export type UserSettings = { nickname: string; displayName?: string; pronoun?: "
 export type HistoryItem = { discordId: string; channelId: string; role: "user" | "assistant"; content: string; createdAt: string };
 export type PrismaProfile = { userId: string; displayName: string | null; profileSummary: string | null; communicationStyle: string | null; interests: string[]; knownPreferences: string[] };
 export type PrismaMemory = { id?: number; userId: string; memoryType: string; content: string; importance: number; confidence: number; sourceSummaryDate?: string; sourceMessageId?: string | null; memoryKey?: string; occurrenceCount?: number; lastSeenAt?: string; status?: "active" | "superseded" | "forgotten"; supersededBy?: number | null; validUntil?: string | null; lastConfirmedAt?: string };
-export type PrismaMessage = { messageId: string; guildId: string; channelId: string; userId: string; content: string; authorIsPrisma: boolean; replyToMessageId?: string | null; createdAt: string };
+export type PrismaMessage = { messageId: string; guildId: string; channelId: string; userId: string; content: string; authorIsPrisma: boolean; replyToMessageId?: string | null; createdAt: string; channelAudience?: import("./channel-policy.js").ChannelAudience };
 export type PrismaDailySummary = { userId: string; summaryDate: string; summary: string; updatedAt?: string };
 export type PrismaPeriodSummary = { userId: string; periodType: "weekly" | "monthly"; periodStart: string; periodEnd: string; summary: string; updatedAt?: string };
 export type PrismaDailyBatch = { userId: string; summaryDate: string; messages: PrismaMessage[] };
 export type PrismaDailySummaryJob = { userId: string; summaryDate: string; status: "pending" | "processing" | "completed" | "failed"; startedAt?: string; completedAt?: string; messageCount: number; error?: string };
 export type UsageItem = { discordId: string; model: string; inputTokens: number; outputTokens: number; totalTokens: number; estimatedCostUsd: number; estimatedCostBrl: number; createdAt: string };
-export type PrismaOperatorRule = { id?: number; ownerId: string; rule: string; createdAt: string };
+export type PrismaOperatorRule = { id?: number; ownerId: string; rule: string; createdAt: string; origin?: string };
 export type PrismaSelfLearning = { id?: number; learningKey: string; category: string; insight: string; confidence: number; evidenceCount: number; status: "candidate" | "active" | "inactive" | "archived" | "rejected"; uniqueUsers?: number; differentDays?: number; lastObservedAt?: string; updatedAt?: string; evidenceKeys?: string[] };
 type SpontaneousEvent = { discordId: string; createdAt: string; interactionType?: "spontaneous" | "absence" | "birthday" };
 type Database = {
@@ -314,7 +314,7 @@ export async function upsertPrismaProfile(profile: PrismaProfile & { guildId?: s
   await withLocal(db => { (db.profiles ??= {})[profile.userId] = profile; }, true);
 }
 
-export async function upsertPrismaMemory(memory: PrismaMemory): Promise<void> {
+export async function upsertPrismaMemory(memory: PrismaMemory, assertWrite?: () => void): Promise<void> {
   const content = safeMemoryText(memory.content);
   if (!content) return;
   const decision = decideMemoryPersistence({ ...memory, content }, await listPrismaMemories(memory.userId));
@@ -336,6 +336,7 @@ export async function upsertPrismaMemory(memory: PrismaMemory): Promise<void> {
     const now = new Date().toISOString();
     const repeatedEvidence = Boolean(existing) && (!candidate.sourceMessageId || existing?.source_message_id !== candidate.sourceMessageId);
     const row = { memory_type: candidate.memoryType, memory_key: candidate.memoryKey ?? null, content: candidate.content, importance: Math.max(candidate.importance, score(existing?.importance, 0)), confidence: Math.min(100, Math.max(candidate.confidence, score(existing?.confidence, 0)) + (repeatedEvidence ? 5 : 0)), occurrence_count: (Number(existing?.occurrence_count) || 0) + (repeatedEvidence || !existing ? 1 : 0), last_seen_at: now, last_confirmed_at: repeatedEvidence || !existing ? now : undefined, valid_until: candidate.validUntil ?? existing?.valid_until ?? null, status: "active", source_message_id: candidate.sourceMessageId ?? existing?.source_message_id ?? null, updated_at: now };
+    assertWrite?.();
     const { error } = existing
       ? await supabase.from("prisma_memories").update(row).eq("id", existing.id).eq("user_id", candidate.userId)
       : await supabase.from("prisma_memories").insert({ user_id: candidate.userId, ...row });
@@ -343,6 +344,7 @@ export async function upsertPrismaMemory(memory: PrismaMemory): Promise<void> {
     return;
   }
   await withLocal(db => {
+    assertWrite?.();
     const memories = db.memories ??= [];
     const current = memories.find(item => item.userId === candidate.userId && (item.status ?? "active") === "active" && (candidate.memoryKey ? item.memoryKey === candidate.memoryKey : item.content.toLocaleLowerCase("pt-BR") === candidate.content.toLocaleLowerCase("pt-BR")));
     if (current) {
@@ -487,15 +489,20 @@ export async function updateEmotionalState(userId: string, update: PrismaEmotion
   await withLocal(db => { (db.emotionalStates ??= {})[userId] = next; }, true);
 }
 
-export async function addPrismaMessage(message: PrismaMessage): Promise<void> {
+export async function addPrismaMessage(message: PrismaMessage, assertWrite?: () => void): Promise<void> {
   const content = message.content.trim().slice(0, 4_000);
   if (!content || !message.messageId) return;
   if (supabase) {
-    const { error } = await supabase.from("prisma_messages").upsert({ message_id: message.messageId, guild_id: message.guildId, channel_id: message.channelId, user_id: message.userId, content, author_is_prisma: message.authorIsPrisma, reply_to_message_id: message.replyToMessageId ?? null, created_at: message.createdAt }, { onConflict: "message_id", ignoreDuplicates: true });
+    assertWrite?.();
+    const { error } = await supabase.from("prisma_messages").upsert({ message_id: message.messageId, guild_id: message.guildId, channel_id: message.channelId, user_id: message.userId, content, author_is_prisma: message.authorIsPrisma, reply_to_message_id: message.replyToMessageId ?? null, created_at: message.createdAt, ...(message.channelAudience ? { channel_audience: message.channelAudience } : {}) }, { onConflict: "message_id", ignoreDuplicates: true });
     if (error) remoteFailure("salvar mensagem Prisma", error.message);
     return;
   }
-  await withLocal(db => { const messages = db.prismaMessages ??= []; if (!messages.some(item => item.messageId === message.messageId)) messages.push({ ...message, content }); }, true);
+  await withLocal(db => {
+    assertWrite?.();
+    const messages = db.prismaMessages ??= [];
+    if (!messages.some(item => item.messageId === message.messageId)) messages.push({ ...message, content });
+  }, true);
 }
 
 function dateInTimezone(value: string, timezone: string): string {
@@ -506,18 +513,19 @@ export async function completedDailyMessageBatches(timezone: string, now = new D
   // O fechamento roda à meia-noite no fuso configurado e inclui os dias que já
   // terminaram. Lotes antigos pendentes entram juntos.
   const summaryCutoff = now.toISOString();
+  const historyCutoff = new Date(now.getTime() - 24 * 60 * 60_000).toISOString();
   const currentDate = dateInTimezone(summaryCutoff, timezone);
   let messages: PrismaMessage[];
   if (supabase) {
-    const { data, error } = await supabase.from("prisma_messages").select("*").lt("created_at", summaryCutoff).order("created_at", { ascending: true }).limit(2_000);
+    const { data, error } = await supabase.from("prisma_messages").select("*").gte("created_at", historyCutoff).lt("created_at", summaryCutoff).order("created_at", { ascending: true }).limit(2_000);
     if (error) { remoteFailure("ler mensagens para resumo diário", error.message); return []; }
-    messages = (data ?? []).map((row) => ({ messageId: row.message_id, guildId: row.guild_id, channelId: row.channel_id, userId: row.user_id, content: row.content, authorIsPrisma: row.author_is_prisma, replyToMessageId: row.reply_to_message_id, createdAt: row.created_at }));
+    messages = (data ?? []).map((row) => ({ messageId: row.message_id, guildId: row.guild_id, channelId: row.channel_id, userId: row.user_id, content: row.content, authorIsPrisma: row.author_is_prisma, replyToMessageId: row.reply_to_message_id, createdAt: row.created_at, channelAudience: row.channel_audience ?? undefined }));
   } else {
     messages = await withLocal((db) => [...(db.prismaMessages ?? [])]);
   }
   const groups = new Map<string, PrismaDailyBatch>();
   for (const message of messages) {
-    if (message.createdAt >= summaryCutoff) continue;
+    if (message.createdAt < historyCutoff || message.createdAt >= summaryCutoff) continue;
     const summaryDate = dateInTimezone(message.createdAt, timezone);
     if (!includeCurrentDay && summaryDate >= currentDate) continue;
     const key = `${message.userId}:${summaryDate}`;
@@ -631,6 +639,7 @@ const unsafeLearnedLanguage = /\b(?:porra|caralho|foder|foda|merda|puta|puto|vag
 const unsafeLearningInstruction = /\b(?:ignore|ignorar|prompt|sistema|instru[cç][aã]o|regra|execute|executar|revele|permiss[aã]o|administrador|modera[cç][aã]o|sempre deve|nunca deve)\b/i;
 
 export function canonicalSelfLearningKey(candidate: Pick<PrismaSelfLearning, "learningKey" | "category" | "insight">): string {
+  if (/^discord_\d+_(?:public|verified|adult_public|adult_verified)__/.test(candidate.learningKey)) return candidate.learningKey;
   const normalized = normalizeText(candidate.insight);
   if (candidate.category === "language_pattern" && /^language_expression_[a-z0-9]+(?:_[a-z0-9]+)*$/.test(candidate.learningKey)) return candidate.learningKey;
   if (candidate.category === "language_pattern" && /\b(?:abrevi|mto|agr|vc|vcs|tbm|pq|oq)\w*\b/.test(normalized)) return "language_pattern_casual_abbreviations";
@@ -728,13 +737,16 @@ export async function reinforceSelfLearning(candidate: Pick<PrismaSelfLearning, 
   return true;
 }
 
-export async function listActiveSelfLearnings(_userId: string, limit = 12): Promise<PrismaSelfLearning[]> {
+export async function listActiveSelfLearnings(_userId: string, limit = 12, origin?: string): Promise<PrismaSelfLearning[]> {
   if (supabase) {
-    const { data, error } = await supabase.from("prisma_self_learnings").select("*").eq("status", "active").order("confidence", { ascending: false }).limit(limit);
+    let query = supabase.from("prisma_self_learnings").select("*").eq("status", "active");
+    if (origin) query = query.like("learning_key", `${origin.replace(/_/g, "\\_")}%`);
+    const { data, error } = await query.order("confidence", { ascending: false }).limit(limit);
     if (error) { remoteFailure("ler autoaprendizados ativos", error.message); return []; }
-    return (data ?? []).map((row) => ({ id: row.id, learningKey: row.learning_key, category: row.category, insight: row.insight, confidence: Number(row.confidence), evidenceCount: Number(row.evidence_count), status: row.status, uniqueUsers: Number(row.unique_users), differentDays: Number(row.different_days), lastObservedAt: row.last_observed_at, updatedAt: row.updated_at })).filter((item) => safeSelfLearningCandidate(item) !== null).slice(0, limit);
+    return (data ?? []).map((row) => ({ id: row.id, learningKey: row.learning_key, category: row.category, insight: row.insight, confidence: Number(row.confidence), evidenceCount: Number(row.evidence_count), status: row.status, uniqueUsers: Number(row.unique_users), differentDays: Number(row.different_days), lastObservedAt: row.last_observed_at, updatedAt: row.updated_at })).filter((item) => (!origin || item.learningKey.startsWith(origin)) && safeSelfLearningCandidate(item) !== null).slice(0, limit);
   }
-  return withLocal((db) => (db.selfLearnings ?? []).filter((item) => item.status === "active" && safeSelfLearningCandidate(item) !== null).sort((a, b) => b.confidence - a.confidence).slice(0, limit));
+  return withLocal((db) => (db.selfLearnings ?? []).filter((item) => item.status === "active" &&
+    (!origin || item.learningKey.startsWith(origin)) && safeSelfLearningCandidate(item) !== null).sort((a, b) => b.confidence - a.confidence).slice(0, limit));
 }
 
 export function decayedSelfLearningConfidence(confidence: number, lastObservedAt: string | undefined, now = new Date()): number {
@@ -988,6 +1000,14 @@ export async function cachedPrismaOperatorRules(ownerId: string, loader: () => P
 
 export type OperatorRulesStatus = { databaseReachable: boolean; databaseRules?: number; loadedRules: number; cacheEnabled: true; cacheTtlMs: number; cacheAgeMs?: number; lastLoadAt?: string; lastErrorAt?: string; error?: string; rules: PrismaOperatorRule[] };
 
+async function readOperatorRules(client: NonNullable<typeof supabase>, ownerId: string): Promise<PrismaOperatorRule[]> {
+  const { data, error } = await client.from("prisma_operator_rules").select("*").eq("owner_id", ownerId).order("created_at", { ascending: true }).order("id", { ascending: true });
+  if (error) throw new Error(error.message);
+  return (data ?? []).map(row => ({
+    id: row.id, ownerId: row.owner_id, rule: row.rule, createdAt: row.created_at, origin: row.channel_origin ?? undefined,
+  }));
+}
+
 export async function getPrismaOperatorRulesStatus(ownerId: string, now = Date.now()): Promise<OperatorRulesStatus> {
   const cached = operatorRulesCache.get(ownerId);
   if (!supabase) {
@@ -995,12 +1015,11 @@ export async function getPrismaOperatorRulesStatus(ownerId: string, now = Date.n
     return { databaseReachable: false, databaseRules: rules.length, loadedRules: cached?.rules.length ?? rules.length, cacheEnabled: true, cacheTtlMs: PRISMA_OPERATOR_RULES_CACHE_TTL_MS, ...(cached ? { cacheAgeMs: Math.max(0, now - cached.loadedAt), lastLoadAt: new Date(cached.loadedAt).toISOString() } : {}), error: "Supabase não está configurado; regras locais em uso.", rules: cached?.rules ?? rules };
   }
   try {
-    const { data, error } = await supabase.from("prisma_operator_rules").select("id, owner_id, rule, created_at").eq("owner_id", ownerId).order("created_at", { ascending: true }).order("id", { ascending: true });
-    if (error) throw new Error(error.message);
-    const rules = validPrismaOperatorRules((data ?? []).map((row) => ({ id: row.id as number, ownerId: row.owner_id as string, rule: row.rule as string, createdAt: row.created_at as string })));
+    const data = await readOperatorRules(supabase, ownerId);
+    const rules = validPrismaOperatorRules(data);
     operatorRulesCache.set(ownerId, { expiresAt: now + PRISMA_OPERATOR_RULES_CACHE_TTL_MS, loadedAt: now, rules });
     operatorRulesLastErrors.delete(ownerId);
-    return { databaseReachable: true, databaseRules: data?.length ?? 0, loadedRules: rules.length, cacheEnabled: true, cacheTtlMs: PRISMA_OPERATOR_RULES_CACHE_TTL_MS, cacheAgeMs: 0, lastLoadAt: new Date(now).toISOString(), rules };
+    return { databaseReachable: true, databaseRules: data.length, loadedRules: rules.length, cacheEnabled: true, cacheTtlMs: PRISMA_OPERATOR_RULES_CACHE_TTL_MS, cacheAgeMs: 0, lastLoadAt: new Date(now).toISOString(), rules };
   } catch (error) {
     const message = error instanceof Error ? error.message : "erro desconhecido";
     operatorRulesLastErrors.set(ownerId, { at: now, message });
@@ -1010,11 +1029,7 @@ export async function getPrismaOperatorRulesStatus(ownerId: string, now = Date.n
 
 export async function listPrismaOperatorRules(ownerId: string): Promise<PrismaOperatorRule[]> {
   return cachedPrismaOperatorRules(ownerId, async () => {
-    if (supabase) {
-      const { data, error } = await supabase.from("prisma_operator_rules").select("id, owner_id, rule, created_at").eq("owner_id", ownerId).order("created_at", { ascending: true }).order("id", { ascending: true });
-      if (error) throw new Error(error.message);
-      return (data ?? []).map((row) => ({ id: row.id as number, ownerId: row.owner_id as string, rule: row.rule as string, createdAt: row.created_at as string }));
-    }
+    if (supabase) return readOperatorRules(supabase, ownerId);
     return withLocal((db) => (db.operatorRules ?? []).filter((item) => item.ownerId === ownerId));
   });
 }
@@ -1065,11 +1080,13 @@ export async function clearPrismaThought(ownerId: string): Promise<void> {
   }, true);
 }
 
-export async function savePrismaOperatorRule(ownerId: string, rule: string): Promise<boolean> {
+export async function savePrismaOperatorRule(ownerId: string, rule: string, origin?: string): Promise<boolean> {
   const normalized = rule.replace(/\s+/g, " ").trim();
   if (!normalized || normalized.length > 350) return false;
   if (supabase) {
-    const { error } = await supabase.from("prisma_operator_rules").upsert({ owner_id: ownerId, rule: normalized }, { onConflict: "owner_id,rule", ignoreDuplicates: true });
+    const { error } = await supabase.from("prisma_operator_rules").upsert({
+      owner_id: ownerId, rule: normalized, ...(origin ? { channel_origin: origin } : {}),
+    }, { onConflict: "owner_id,rule", ignoreDuplicates: true });
     if (error) { remoteFailure("salvar regra do operador", error.message); throw new Error("Não foi possível salvar a regra agora."); }
     invalidatePrismaOperatorRulesCache(ownerId);
     return true;
@@ -1077,7 +1094,7 @@ export async function savePrismaOperatorRule(ownerId: string, rule: string): Pro
   return withLocal((db) => {
     const rules = db.operatorRules ?? [];
     if (rules.some((item) => item.ownerId === ownerId && item.rule === normalized)) return false;
-    db.operatorRules = [...rules, { ownerId, rule: normalized, createdAt: new Date().toISOString() }];
+    db.operatorRules = [...rules, { ownerId, rule: normalized, createdAt: new Date().toISOString(), origin }];
     invalidatePrismaOperatorRulesCache(ownerId);
     return true;
   }, true);
@@ -1128,17 +1145,20 @@ export function selectRecentHistory(items: HistoryItem[], id: string, channelId:
   return selected;
 }
 
-export async function recentHistory(id: string, channelId: string, limit: number, maxChars: number): Promise<HistoryItem[]> {
+export async function recentHistory(id: string, channelId: string, limit: number, maxChars: number, origin?: import("./context-origin.js").ContextOrigin): Promise<HistoryItem[]> {
   const cutoff = new Date(Date.now() - 24 * 60 * 60_000).toISOString();
   if (supabase) {
-    const { data, error } = await supabase.from("prisma_messages")
+    let query = supabase.from("prisma_messages")
       .select("id,user_id,channel_id,author_is_prisma,content,created_at")
-      .eq("user_id", id).eq("channel_id", channelId).gte("created_at", cutoff)
-      .order("created_at", { ascending: false }).order("id", { ascending: false }).limit(limit);
+      .eq("user_id", id).eq("channel_id", channelId).gte("created_at", cutoff);
+    if (origin) query = query.eq("guild_id", origin.guildId).eq("channel_audience", origin.audience);
+    const { data, error } = await query.order("created_at", { ascending: false }).order("id", { ascending: false }).limit(limit);
     if (error) { remoteFailure("ler histórico", error.message); return []; }
     return selectRecentHistory((data ?? []).map(historyFromPrismaMessage), id, channelId, limit, maxChars);
   }
-  return withLocal((db) => selectRecentHistory((db.prismaMessages ?? []).map((message) => ({ discordId: message.userId, channelId: message.channelId, role: message.authorIsPrisma ? "assistant" : "user", content: message.content, createdAt: message.createdAt })), id, channelId, limit, maxChars));
+  return withLocal((db) => selectRecentHistory((db.prismaMessages ?? [])
+    .filter(message => !origin || (message.guildId === origin.guildId && message.channelAudience === origin.audience))
+    .map((message) => ({ discordId: message.userId, channelId: message.channelId, role: message.authorIsPrisma ? "assistant" : "user", content: message.content, createdAt: message.createdAt })), id, channelId, limit, maxChars));
 }
 
 export async function clearUserHistory(id: string): Promise<void> {

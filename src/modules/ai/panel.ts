@@ -6,7 +6,8 @@ import { config } from "../../config.js";
 import { aiPanelEmojis, previousPageEmoji } from "../../emoji-manager.js";
 import { panelDisplayFirstName } from "../../utils/panel-display-name.js";
 import { statedBirthday } from "./birthday.js";
-import { openTopics } from "./participation.js";
+import { clearOpenTopicsForUser } from "./participation.js";
+import { cancelOtherUserTurns } from "./conversation-access.js";
 import { sanitizeNickname } from "./personality.js";
 import { withPrismaConversation } from "./runtime.js";
 import { qualitativeRelationship, type PrismaRelationship } from "./state.js";
@@ -138,8 +139,9 @@ export async function handlePanelInteraction(interaction: Interaction): Promise<
     await interaction.deferUpdate();
     if (action === "erase-history") {
       await withPrismaConversation(userId, async () => {
+        cancelOtherUserTurns(userId);
         await deletePrismaUserData(userId, "all");
-        openTopics.delete(userId);
+        clearOpenTopicsForUser(userId);
       });
     }
     await interaction.editReply({
@@ -157,7 +159,7 @@ export async function handlePanelInteraction(interaction: Interaction): Promise<
       await interaction.editReply({ components: await userPanel(interaction, nickname ? "Informe um apelido válido." : "Informe uma data válida no formato DD/MM."), allowedMentions: { parse: [] } });
       return true;
     }
-    await updateSettings(userId, nickname ? { nickname: value } : { birthday: value });
+    await withPrismaConversation(userId, () => updateSettings(userId, nickname ? { nickname: value } : { birthday: value }));
     await interaction.editReply({ components: await userPanel(interaction), allowedMentions: { parse: [] } });
     return true;
   }

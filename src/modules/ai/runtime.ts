@@ -15,6 +15,27 @@ export async function withPrismaConversation<T>(userId: string, operation: () =>
   }
 }
 
+export async function readGuildChannelBlocks(guildId: string): Promise<Set<string>> {
+  try {
+    const value: unknown = JSON.parse(await readFile(guildChannelFile(guildId), "utf8"));
+    if (!Array.isArray(value) || !value.every(id => typeof id === "string" && /^\d+$/.test(id))) {
+      throw new Error("Configuração de canais da Prisma inválida.");
+    }
+    return new Set(value);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return new Set();
+    throw error;
+  }
+}
+
+function guildChannelFile(guildId: string): string {
+  return path.resolve(config.dataDir, "prisma-channels", `${guildId}.json`);
+}
+
+export function writeGuildChannelBlocks(guildId: string, blocks: ReadonlySet<string>): Promise<void> {
+  return writeConfig(guildChannelFile(guildId), [...blocks]);
+}
+
 function guildAccessFile(guildId: string): string {
   return path.resolve(config.dataDir, "prisma-access", `${guildId}.json`);
 }
@@ -30,10 +51,13 @@ export async function getGuildConversationAccess(guildId: string): Promise<boole
 }
 
 export function setGuildConversationAccess(guildId: string, enabled: boolean): Promise<void> {
-  const target = guildAccessFile(guildId);
+  return writeConfig(guildAccessFile(guildId), enabled);
+}
+
+function writeConfig(target: string, value: unknown): Promise<void> {
   const write = accessWrite.then(async () => {
     await mkdir(path.dirname(target), { recursive: true });
-    await writeFile(`${target}.tmp`, JSON.stringify(enabled), "utf8");
+    await writeFile(`${target}.tmp`, JSON.stringify(value), "utf8");
     await rename(`${target}.tmp`, target);
   });
   accessWrite = write.catch(() => undefined);

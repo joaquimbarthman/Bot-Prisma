@@ -1,8 +1,9 @@
 import { cleanupPrismaMemories, enforcePrismaMemoryLimit, getPrismaProfile, listPrismaMemories, upsertPrismaMemory, upsertPrismaProfile, updateEmotionalState, type PrismaMemory, type PrismaProfile } from "./store.js";
+import { originPrefix, type ContextOrigin } from "./context-origin.js";
 import type { PrismaEmotionalUpdate } from "./emotional-state.js";
 import type { AiMemoryCandidate } from "./provider.js";
 
-type LearnInput = { userId: string; guildId: string; displayName: string; content: string; reply: string; messageId?: string; previousAssistantMessage?: string; aiMemoryCandidates?: AiMemoryCandidate[]; aiEmotionalUpdate?: PrismaEmotionalUpdate };
+type LearnInput = { userId: string; guildId: string; displayName: string; content: string; reply: string; messageId?: string; previousAssistantMessage?: string; aiMemoryCandidates?: AiMemoryCandidate[]; aiEmotionalUpdate?: PrismaEmotionalUpdate; origin?: ContextOrigin; checkAccess?: () => Promise<void>; assertWrite?: () => void; nickname?: string };
 const lastMemoryCleanup = new Map<string, number>();
 const MEMORY_CLEANUP_INTERVAL_MS = 24 * 60 * 60_000;
 
@@ -225,21 +226,36 @@ export async function learnFromInteraction(input: LearnInput): Promise<void> {
     const aiMemories = transientWithoutDurableEvidence ? [] : validatedAiMemoryCandidates(input.userId, input.aiMemoryCandidates, input.messageId);
     // O modelo pode identificar apenas parte de uma fala. O fallback deve complementar,
     // não desaparecer assim que existir um único candidato proposto pela IA.
-    const fallbackMemories = contextualMemoryCandidates(input.userId, input.content, input.previousAssistantMessage, input.messageId);
+    const directMemories = memoryCandidates(input.userId, input.content, input.messageId);
+    const fallbackMemories = directMemories.length ? directMemories
+      : contextualMemoryCandidates(input.userId, input.content, input.previousAssistantMessage, input.messageId);
     const memories = [...new Map([...aiMemories, ...fallbackMemories].map((item) => [item.memoryKey ?? item.content, item])).values()].slice(0, 6);
-    for (const candidate of memories) await upsertPrismaMemory(candidate);
+    if (input.nickname && input.origin) {
+      memories.unshift(memory(input.userId, "communication", "nickname", `Prefere ser chamado(a) de ${input.nickname}.`, 80, 90, input.messageId));
+    }
+    for (const candidate of memories) {
+      await input.checkAccess?.();
+      const derived = aiMemories.includes(candidate) || (fallbackMemories.includes(candidate) && !directMemories.includes(candidate));
+      await upsertPrismaMemory(input.origin ? {
+        ...candidate, memoryKey: originPrefix({ ...input.origin, localOnly: derived }) + candidate.memoryKey,
+      } : candidate, input.assertWrite);
+    }
+    await input.checkAccess?.();
     if (Date.now() - (lastMemoryCleanup.get(input.userId) ?? 0) >= MEMORY_CLEANUP_INTERVAL_MS) {
       await cleanupPrismaMemories(input.userId);
+      lastMemoryCleanup.delete(input.userId);
       lastMemoryCleanup.set(input.userId, Date.now());
+      if (lastMemoryCleanup.size > 10_000) lastMemoryCleanup.delete(lastMemoryCleanup.keys().next().value!);
     }
     await enforcePrismaMemoryLimit(input.userId);
-    const previous = await getPrismaProfile(input.userId);
-    if (previous || memories.length) {
+    const previous = input.origin ? null : await getPrismaProfile(input.userId);
+    if (!input.origin && (previous || memories.length)) {
       const allMemories = await listPrismaMemories(input.userId);
       await upsertPrismaProfile({ ...consolidatePrismaProfile(previous, allMemories, input.userId, input.displayName), guildId: input.guildId });
     }
     const semanticEmotion = input.aiEmotionalUpdate ?? {};
     const emotionalUpdate = Object.keys(semanticEmotion).length ? semanticEmotion : emotionalUpdateFromMessage(input.content);
+    await input.checkAccess?.();
     await updateEmotionalState(input.userId, emotionalUpdate);
   } catch (error) {
     console.error("[PRISMA-LEARNING] Falha não bloqueante ao aprender interação:", error);

@@ -1,9 +1,11 @@
 node_modules/
 dist/
 .env
-test/
+/test/*
+!/test/ai-multichannel.test.ts
 data/*.json
 data/ai-module.json*
+/data/prisma-channels/
 !data/filtro_discurso_odio_nazismo_ptBR.json
 !data/personality/
 !data/personality/prisma.json

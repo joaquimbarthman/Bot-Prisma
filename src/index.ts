@@ -154,7 +154,7 @@ client.on(Events.MessageCreate, async (message) => {
     if (message.inGuild()) {
       await Promise.all([
         reportPublicError(client, messageErrorContext(message, activeFeature), error),
-        message.reply({ content: activeFeature === "ai" ? "Não consegui responder agora. A equipe foi avisada sobre o erro." : "Não consegui concluir essa ação. A equipe foi avisada sobre o erro.", allowedMentions: { repliedUser: false } }).catch(() => undefined),
+        activeFeature !== "ai" && message.reply({ content: "Não consegui concluir essa ação. A equipe foi avisada sobre o erro.", allowedMentions: { repliedUser: false } }).catch(() => undefined),
       ]);
     }
   }

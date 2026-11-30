@@ -1,6 +1,17 @@
 const followUpWindowMs = 75_000;
 export const openTopics = new Map<string, { channelId: string; text: string; at: number }>();
 
+export function clearOpenTopicsForUser(userId: string, subject?: (text: string) => boolean): boolean {
+  let removed = false;
+  for (const [key, topic] of openTopics) {
+    if ((key === userId || key.endsWith(`:${userId}`)) && (!subject || subject(topic.text))) {
+      openTopics.delete(key);
+      removed = true;
+    }
+  }
+  return removed;
+}
+
 export function callsPrisma(content: string): boolean {
   return /(?<![\p{L}\p{M}\p{N}_])prisma(?![\p{L}\p{M}\p{N}_])/iu.test(content);
 }

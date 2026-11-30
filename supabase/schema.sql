@@ -424,6 +424,9 @@ create table if not exists public.prisma_messages (
 create index if not exists prisma_messages_user_created_idx on public.prisma_messages (user_id, created_at desc);
 create index if not exists prisma_messages_channel_created_idx on public.prisma_messages (channel_id, created_at desc);
 create index if not exists prisma_messages_created_idx on public.prisma_messages (created_at);
+alter table public.prisma_messages add column if not exists channel_audience text
+  check (channel_audience in ('public', 'verified', 'adult-public', 'adult-verified'));
+alter table public.prisma_operator_rules add column if not exists channel_origin text;
 
 alter table public.prisma_user_profiles
   add column if not exists guild_id text,
