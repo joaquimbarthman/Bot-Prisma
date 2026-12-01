@@ -320,10 +320,9 @@ async function handleHackGame(message: Message<true>, command: "!hack" | "!anti"
   }
   if (command === "!anti") {
     const anti = await activateAnti(message.guildId, member.id);
-    const next = anti.stack === 3 ? "Seu próximo ciclo abre" : "Você pode reforçar a proteção";
     const feedback = anti.status === "active"
-      ? `Antivírus ativo até ${relativeTime(anti.at)}. Proteção ${anti.stack}/3.`
-      : `Seu antivírus ainda está ativo. ${next} ${relativeTime(anti.at)}.`;
+      ? `Antivírus ativo até ${relativeTime(anti.at)}.`
+      : `Seu antivírus ainda está ativo. Você pode usar \`!anti\` de novo ${relativeTime(anti.at)}.`;
     await sendGameFeedback(message, feedback);
     return;
   }
@@ -341,7 +340,7 @@ async function handleHackGame(message: Message<true>, command: "!hack" | "!anti"
   }
   if (result.status !== "success") {
     const feedback = result.status === "cooldown" ? `Você pode usar \`!hack\` de novo ${relativeTime(result.at)}.`
-      : result.status === "level" ? "Você precisa chegar ao nível 6 para usar `!hack`."
+      : result.status === "level" ? "Você precisa chegar ao nível 1 para usar `!hack`."
         : result.status === "repeat_target" ? "Você já hackeou essa pessoa neste ciclo. Escolha outro alvo."
         : "Essa pessoa não tem XP suficiente para ser hackeada.";
     await sendGameFeedback(message, feedback);

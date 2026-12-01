@@ -1102,7 +1102,7 @@ declare
   attacker_level integer := 0;
   target_level integer := 0;
 begin
-  if p_attacker_id = p_target_id or p_amount not between 60 and 120 or p_max_level not between 1 and 100 then
+  if p_attacker_id = p_target_id or p_amount is null or p_amount not between 30 and 60 or p_max_level not between 1 and 100 then
     raise exception 'Parâmetros de jogo inválidos' using errcode = '22023';
   end if;
   perform 1 from public.member_levels
@@ -1110,7 +1110,7 @@ begin
     order by user_id for update;
   now_at := clock_timestamp();
   select * into attacker from public.member_levels where guild_id = p_guild_id and user_id = p_attacker_id;
-  if not found or attacker.level <= 5 then return jsonb_build_object('status', 'level'); end if;
+  if not found or attacker.level < 1 then return jsonb_build_object('status', 'level'); end if;
   if attacker.hack_ready_at > now_at then
     return jsonb_build_object('status', 'cooldown', 'at', floor(extract(epoch from attacker.hack_ready_at) * 1000));
   end if;
@@ -1119,7 +1119,7 @@ begin
   if target.anti_until > now_at then
     return jsonb_build_object('status', 'protected');
   end if;
-  if target.xp_total is null or target.xp_total < 60 then return jsonb_build_object('status', 'insufficient'); end if;
+  if target.xp_total is null or target.xp_total < 30 then return jsonb_build_object('status', 'insufficient'); end if;
   stolen := least(p_amount, target.xp_total);
   targets := array_append(attacker.hack_targets, p_target_id);
   for current_level in 1..p_max_level loop
@@ -1142,27 +1142,18 @@ returns jsonb language plpgsql set search_path = pg_catalog as $activate_level_a
 declare
   now_at timestamptz;
   expires_at timestamptz;
-  next_at timestamptz;
-  stack integer;
 begin
   insert into public.member_levels (guild_id, user_id) values (p_guild_id, p_user_id)
     on conflict (guild_id, user_id) do nothing;
-  select anti_until, anti_stack into expires_at, stack from public.member_levels
+  select anti_until into expires_at from public.member_levels
     where guild_id = p_guild_id and user_id = p_user_id for update;
   now_at := clock_timestamp();
   if expires_at > now_at then
-    next_at := expires_at - case when stack < 3 then stack * interval '2 hours' else interval '0 hours' end;
-    if now_at < next_at then
-      return jsonb_build_object('status', 'wait', 'at', floor(extract(epoch from next_at) * 1000), 'stack', stack);
-    end if;
-    stack := stack + 1;
-  else
-    stack := 1;
-    expires_at := now_at;
+    return jsonb_build_object('status', 'wait', 'at', floor(extract(epoch from expires_at) * 1000));
   end if;
-  expires_at := expires_at + interval '12 hours';
-  update public.member_levels set anti_until = expires_at, anti_stack = stack where guild_id = p_guild_id and user_id = p_user_id;
-  return jsonb_build_object('status', 'active', 'at', floor(extract(epoch from expires_at) * 1000), 'stack', stack);
+  expires_at := now_at + interval '12 hours';
+  update public.member_levels set anti_until = expires_at where guild_id = p_guild_id and user_id = p_user_id;
+  return jsonb_build_object('status', 'active', 'at', floor(extract(epoch from expires_at) * 1000));
 end $activate_level_anti$;
 
 revoke all on function public.hack_level_xp(text, text, text, integer, integer), public.activate_level_anti(text, text) from public, anon, authenticated;
