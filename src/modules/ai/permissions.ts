@@ -4,7 +4,7 @@ import { config } from "../../config.js";
 export type AccessLevel = "none" | "member";
 
 export function accessLevel(member: GuildMember): AccessLevel {
-  return member.roles.cache.has(config.prismaAi.accessRoleId) ? "member" : "none";
+  return config.privilegedRoleIds.some((roleId) => member.roles.cache.has(roleId)) ? "member" : "none";
 }
 
 export function isPrismaWeekend(now = new Date(), timezone = config.prismaAi.timezone): boolean {

@@ -16,7 +16,7 @@ export const commands = [
   new SlashCommandBuilder().setName("converstionall").setDescription("Controla o acesso à conversa com a Prisma")
     .setDefaultMemberPermissions(PermissionFlagsBits.ManageGuild)
     .addSubcommand((option) => option.setName("on").setDescription("Libera conversa para todos os membros"))
-    .addSubcommand((option) => option.setName("off").setDescription("Restringe conversa ao cargo de acesso")),
+    .addSubcommand((option) => option.setName("off").setDescription("Restringe a conversa a Ilustres e Boosters")),
   new SlashCommandBuilder().setName("ban").setDescription("Bane um usuário pelo ID e apaga as mensagens das últimas 48 horas")
     .addStringOption((option) => option.setName("id").setDescription("ID do usuário que será banido").setRequired(true))
     .setDefaultMemberPermissions(PermissionFlagsBits.BanMembers),

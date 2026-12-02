@@ -486,7 +486,7 @@ async function processAiMessage(client: Client, message: Message<true>, access: 
   const botInsult = isDirectBotInsult(message.content, client.user?.id);
   if (!canChat && !operatorRuleCommand) {
     if (!addressedToPrisma) return false;
-    const notice = await access.reply(message, { content: `Para conversar com a Prisma, você precisa do cargo <@&${config.prismaAi.accessRoleId}>.`, allowedMentions: { parse: [], roles: [] } });
+    const notice = await access.reply(message, { content: "Para conversar com a Prisma agora, você precisa do cargo Ilustres ou Boosters.", allowedMentions: { parse: [], roles: [] } });
     setTimeout(() => notice.delete().catch(() => undefined), 10_000).unref();
     return true;
   }
@@ -791,7 +791,7 @@ export async function handleAiInteraction(interaction: Interaction): Promise<boo
     await setGuildConversationAccess(interaction.guildId, enabled);
     await interaction.reply({ content: enabled
       ? "Todos podem chamar a Prisma nos canais habilitados."
-      : "Só quem tem o cargo de acesso pode chamar a Prisma, inclusive no fim de semana.", flags: ["Ephemeral"] });
+      : "Só quem tem o cargo Ilustres ou Boosters pode chamar a Prisma, inclusive no fim de semana.", flags: ["Ephemeral"] });
     return true;
   }
   if (await handlePanelInteraction(interaction)) return true;

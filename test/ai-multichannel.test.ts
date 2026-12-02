@@ -35,7 +35,7 @@ function fixture() {
   const members = new Collection<string, GuildMember>();
   const roles = { everyone: { id, permissions: community }, cache: new Map([[config.verification.verifiedRoleId, {
     id: config.verification.verifiedRoleId, permissions: community,
-  }], [config.prismaAi.accessRoleId, { id: config.prismaAi.accessRoleId, permissions: community }]]) };
+  }], [config.privilegedRoleIds[0], { id: config.privilegedRoleIds[0], permissions: community }]]) };
   const me = { id: nextId() };
   const guild = { id, name: "Comunidade", description: null, features: [], members: { me, cache: members }, roles,
     channels: { cache: channels, fetch: async (id: string) => channels.get(id) ?? null },
@@ -52,7 +52,7 @@ function fixture() {
     const overwrites = new Collection();
     if (visibility === "ticket") overwrites.set(memberId, { id: memberId, type: OverwriteType.Member, allow: community, deny: noPermissions });
     if (visibility === "voice-role") {
-      overwrites.set(config.prismaAi.accessRoleId, { id: config.prismaAi.accessRoleId, type: OverwriteType.Role, allow: community, deny: noPermissions });
+      overwrites.set(config.privilegedRoleIds[0], { id: config.privilegedRoleIds[0], type: OverwriteType.Role, allow: community, deny: noPermissions });
       overwrites.set("separate-member", { id: "separate-member", type: OverwriteType.Member, allow: noPermissions,
         deny: new PermissionsBitField(PermissionFlagsBits.ViewChannel) });
     }
@@ -62,7 +62,7 @@ function fixture() {
       permissionOverwrites: { cache: overwrites },
       permissionsFor: (role: { id: string }) => {
         if (role.id === me.id || role.id === memberId) return community;
-        if (visibility === "voice-role") return role.id === config.prismaAi.accessRoleId ? community
+        if (visibility === "voice-role") return role.id === config.privilegedRoleIds[0] ? community
           : new PermissionsBitField(community).remove(PermissionFlagsBits.SendMessages);
         if (visibility === "game-no-history") return new PermissionsBitField(community).remove(PermissionFlagsBits.ReadMessageHistory);
         if (visibility === "visible-category") return new PermissionsBitField(PermissionFlagsBits.ViewChannel);

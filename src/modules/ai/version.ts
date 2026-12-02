@@ -1,6 +1,7 @@
-export const PRISMA_AI_VERSION = "v3.25";
+export const PRISMA_AI_VERSION = "v3.26";
 
 export const PRISMA_AI_LATEST_UPDATE = [
+  "Ilustres e Boosters agora têm acesso ao painel de Call e podem conversar com a Prisma nos canais habilitados em qualquer dia da semana.",
   "A Prisma voltou a responder em canais elegíveis que permitem ler o histórico, mesmo quando a categoria só permite visualizar os canais.",
   "Você pode chamar a Prisma pelo texto das calls comunitárias e no chat de games. No chat de games, ela responde com base na mensagem atual.",
   "A Prisma pode conversar em vários canais permitidos ao mesmo tempo, mantendo o assunto de cada chat separado. A administração pode bloquear ou desbloquear canais pelo /prismachannel.",
@@ -15,13 +16,13 @@ export const PRISMA_AI_LATEST_UPDATE = [
   "As respostas dão mais atenção ao detalhe da conversa, ajustam a brincadeira ao momento e diferenciam leitura de música de informação confirmada.",
   "Você pode pedir que a Prisma esqueça um assunto pelo nome ou apague suas memórias salvas pelo chat.",
   "O menu privado mostra uma saudação com seu nome e avatar. O painel escolhido abre na mesma mensagem.",
-  "Qualquer membro pode abrir seu painel da Prisma pelo novo menu privado. O painel de Call aparece para membros VIP, que também podem conversar com a Prisma em qualquer dia da semana.",
+  "Qualquer membro pode abrir seu painel da Prisma pelo novo menu privado. O mesmo menu oferece o painel de Call para Ilustres e Boosters.",
   "Os botões para alterar apelido e aniversário e apagar o histórico ficam na tela inicial do painel da Prisma.",
   "Mantivemos o visual do painel da Prisma, que agora abre por um botão no canal Painéis.",
   "O painel da Prisma agora fica no menu Painéis e reúne apelido, aniversário, vínculo e a opção de apagar conversas salvas, memórias e vínculo de uma vez.",
   "Removemos o modo de testes. A Prisma conversa no canal principal e nos tópicos dele, conforme as regras de acesso do servidor.",
   "Corrigimos um erro que impedia a Prisma de iniciar.",
-  "Administradores podem liberar a conversa nos canais habilitados ou restringi-la ao cargo de acesso, inclusive no fim de semana.",
+  "Administradores podem liberar a conversa nos canais habilitados ou restringi-la a Ilustres e Boosters, inclusive no fim de semana.",
   "A Prisma tem critérios próprios para opinar sobre jogos e recebeu novas regras de tom para espaços adultos.",
   "Use /perfil-prisma para escolher como a Prisma deve chamar você.",
   "A Prisma ganhou um jeito mais direto, bem-humorado e coerente de opinar, discordar e adaptar a intimidade a cada pessoa.",
@@ -37,7 +38,7 @@ export const PRISMA_AI_CAPABILITIES = [
   "Consolidar automaticamente resumos de conversas em registros semanais e mensais.",
   "Incorporar expressões e estilos de conversa recorrentes quando combinarem com o assunto e o tom do momento.",
   "Cumprimentar quem pediu um oi ou a pessoa indicada no pedido, usando os detalhes da apresentação quando fizer sentido.",
-  "Respeitar a configuração de acesso do servidor pelo comando /converstionall.",
+  "Permitir que Ilustres e Boosters conversem com a Prisma em qualquer dia da semana. A administração pode abrir a conversa a todos pelo /converstionall.",
   "Usar o pronome escolhido no perfil ou, na ausência dele, um único cargo de pronome.",
   "Interpretar a intenção e as referências com o contexto disponível e adaptar o tom ao vínculo com quem escreveu.",
   "Lembrar preferências e informações úteis sem misturar conversas entre pessoas.",

@@ -30,7 +30,7 @@ export function publicPanelsComponents(): APIContainerComponent[] {
   ];
 }
 
-export function privatePanelsComponents(user: User | GuildMember, hasVip: boolean): APIContainerComponent[] {
+export function privatePanelsComponents(user: User | GuildMember, hasCallAccess: boolean): APIContainerComponent[] {
   const sections = [
     {
       text: "**Seu painel da Prisma**\n-# Acompanhe o vínculo e ajuste seu perfil.",
@@ -43,7 +43,7 @@ export function privatePanelsComponents(user: User | GuildMember, hasVip: boolea
         .setEmoji(lfgSoundEmoji() ?? "🎵").setStyle(ButtonStyle.Success),
     },
   ];
-  const controls: APIContainerComponent[] = (hasVip ? sections : sections.slice(0, 1)).map(({ text, button }) => ({
+  const controls: APIContainerComponent[] = (hasCallAccess ? sections : sections.slice(0, 1)).map(({ text, button }) => ({
     type: ComponentType.Container,
     components: [
       { type: ComponentType.Section, components: [{ type: ComponentType.TextDisplay, content: text }], accessory: button.toJSON() },
@@ -104,11 +104,11 @@ export async function handlePanelsInteraction(interaction: Interaction): Promise
   const isCallControl = customId.startsWith("custom-call:") || (isPanelButton && customId === callButtonId);
   if (!isPanelButton && !isCallControl) return false;
 
-  const vipRoleId = config.prismaAi.accessRoleId;
-  const hasVip = member instanceof GuildMember ? member.roles.cache.has(vipRoleId) : member.roles.includes(vipRoleId);
-  if (isCallControl && !hasVip) {
+  const hasCallAccess = config.privilegedRoleIds.some((roleId) =>
+    member instanceof GuildMember ? member.roles.cache.has(roleId) : member.roles.includes(roleId));
+  if (isCallControl && !hasCallAccess) {
     await interaction.reply({
-      content: `Este painel é exclusivo para quem tem o cargo <@&${vipRoleId}>.`,
+      content: `Este painel é exclusivo para quem tem o cargo Ilustres ou Boosters.`,
       flags: ["Ephemeral"],
       allowedMentions: { parse: [] },
     });
@@ -117,7 +117,7 @@ export async function handlePanelsInteraction(interaction: Interaction): Promise
   if (!isPanelButton || !interaction.isButton()) return false;
   if (interaction.customId === menuButtonId) {
     const user = member instanceof GuildMember ? member : interaction.user;
-    await interaction.reply({ components: privatePanelsComponents(user, hasVip), flags: ["Ephemeral", "IsComponentsV2"], allowedMentions: { parse: [] } });
+    await interaction.reply({ components: privatePanelsComponents(user, hasCallAccess), flags: ["Ephemeral", "IsComponentsV2"], allowedMentions: { parse: [] } });
   } else if (interaction.customId === prismaButtonId) await openPrismaPanel(interaction);
   else if (interaction.customId === callButtonId) await openCallPanel(interaction);
   else return false;

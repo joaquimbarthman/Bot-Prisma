@@ -13,7 +13,6 @@ import { handleCustomCallInteraction, handleCustomCallVoiceState, migrateCustomC
 import { handlePanelsInteraction, publishPanels } from "./modules/panels.js";
 import { handleNewPunishmentChannel, syncPunishmentPermissions } from "./modules/moderation/punishment-role.js";
 import { handleBumpMessage, startBumpReminder } from "./modules/bump-reminder/index.js";
-import { grantPairedRoleOnce, syncPairedRoleGrants } from "./modules/paired-role-grant/index.js";
 import { handleDirectMessage } from "./modules/direct-message/index.js";
 import { handleLevelingMemberRemove, handleLevelingMessage, handleLevelingVoiceState, startLevelingModule, syncLevelingRoles } from "./modules/leveling/index.js";
 import { syncLevelBenefitsForChannel } from "./modules/leveling/permissions.js";
@@ -57,14 +56,7 @@ client.once(Events.ClientReady, async (ready) => {
     });
     await migrateCustomCalls(guild).catch((error) => console.error("[CUSTOM-CALL] Falha ao migrar as calls existentes:", error));
     if (members) {
-      const pairedRoleCount = await syncPairedRoleGrants(guild, members).catch((error) => {
-        console.error("[CARGO-DUPLO] Falha ao sincronizar concessões:", error);
-        return 0;
-      });
-      console.log(`[CARGO-DUPLO] ${pairedRoleCount} membro(s) processado(s) nesta inicialização.`);
       await syncLevelingRoles(guild, members).catch((error) => console.error("[LEVELING] Falha ao sincronizar cargos:", error));
-    } else {
-      console.error("[CARGO-DUPLO] Sincronização inicial ignorada porque os membros não foram carregados.");
     }
     await syncPunishmentPermissions(guild).catch((error) => console.error("[CASTIGO] Falha ao sincronizar permissões:", error));
   }
@@ -111,16 +103,6 @@ client.on(Events.ChannelCreate, async (channel) => {
 client.on(Events.VoiceStateUpdate, async (oldState, newState) => {
   await handleCustomCallVoiceState(oldState, newState).catch((error) => console.error(`[CUSTOM-CALL] Falha ao processar entrada ou saída da call de ${newState.id}:`, error));
   await handleLevelingVoiceState(oldState, newState).catch((error) => console.error(`[LEVELING] Falha ao atualizar tempo de voz de ${newState.id}:`, error));
-});
-
-client.on(Events.GuildMemberUpdate, async (oldMember, newMember) => {
-  if (config.guildId && newMember.guild.id !== config.guildId) return;
-  await grantPairedRoleOnce(newMember).catch((error) => console.error(`[CARGO-DUPLO] Falha ao processar ${newMember.id}:`, error));
-});
-
-client.on(Events.GuildMemberAdd, async (member) => {
-  if (config.guildId && member.guild.id !== config.guildId) return;
-  await grantPairedRoleOnce(member).catch((error) => console.error(`[CARGO-DUPLO] Falha ao processar novo membro ${member.id}:`, error));
 });
 
 client.on(Events.GuildMemberRemove, async (member) => {

@@ -71,13 +71,10 @@ export const config = {
     sourceBotId: process.env.BUMP_SOURCE_BOT_ID?.trim() || "302050872383242240",
     intervalHours: integer("BUMP_REMINDER_INTERVAL_HOURS", 2),
   },
-  pairedRoleGrant: {
-    requiredRoleIds: [
-      process.env.PAIRED_ROLE_FIRST_ID?.trim() || "1538253635392376862",
-      process.env.PAIRED_ROLE_SECOND_ID?.trim() || "1538022012591538176",
-    ] as const,
-    targetRoleId: process.env.PAIRED_ROLE_TARGET_ID?.trim() || "1538257302606319716",
-  },
+  privilegedRoleIds: [
+    process.env.ILUSTRES_ROLE_ID?.trim() || "1538253635392376862",
+    process.env.BOOSTERS_ROLE_ID?.trim() || "1538022012591538176",
+  ] as const,
   leveling: {
     staffRoleId: "1538337494355935302",
     publicCommandChannelId: "1538437757440106506",
@@ -90,7 +87,6 @@ export const config = {
     restrictedChannelIds: new Set((process.env.AI_RESTRICTED_CHANNEL_IDS ?? "").split(",").map(id => id.trim()).filter(Boolean)),
     generalChannelId: process.env.AI_GENERAL_CHANNEL_ID?.trim(),
     panelChannelId: process.env.AI_PANEL_CHANNEL_ID?.trim(),
-    accessRoleId: process.env.AI_ACCESS_ROLE_ID?.trim() || "1538257302606319716",
     model: process.env.PRISMA_AI_MODEL?.trim() || "gpt-5-mini",
     webSearchEnabled: boolean("AI_WEB_SEARCH_ENABLED", true),
     personalityConfigPath: process.env.PRISMA_PERSONALITY_CONFIG?.trim() || "data/personality/prisma.json",
