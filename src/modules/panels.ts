@@ -3,7 +3,7 @@ import {
   type APIContainerComponent, type Client, type Interaction, type User,
 } from "discord.js";
 import { config } from "../config.js";
-import { aiPanelEmojis } from "../emoji-manager.js";
+import { aiPanelEmojis, callPanelEmojis, sendPanelWithEmojiFallback } from "../emoji-manager.js";
 import { openPrismaPanel, userWelcomeContainer } from "./ai/panel.js";
 import { openCallPanel } from "./custom-calls/index.js";
 import { hasButtonWithCustomId } from "./reports/index.js";
@@ -40,7 +40,7 @@ export function privatePanelsComponents(user: User | GuildMember, hasCallAccess:
     {
       text: "**Painel da sua call**\n-# Crie seu espaço ou gerencie uma call que já existe.",
       button: new ButtonBuilder().setCustomId(callButtonId).setLabel("Abrir painel")
-        .setEmoji("🎵").setStyle(ButtonStyle.Success),
+        .setEmoji(callPanelEmojis.open ?? "🎵").setStyle(ButtonStyle.Success),
     },
   ];
   const controls: APIContainerComponent[] = (hasCallAccess ? sections : sections.slice(0, 1)).map(({ text, button }) => ({
@@ -125,7 +125,8 @@ export async function handlePanelsInteraction(interaction: Interaction): Promise
   if (!isPanelButton || !interaction.isButton()) return false;
   if (interaction.customId === menuButtonId) {
     const user = member instanceof GuildMember ? member : interaction.user;
-    await interaction.reply({ components: privatePanelsComponents(user, hasCallAccess), flags: ["Ephemeral", "IsComponentsV2"], allowedMentions: { parse: [] } });
+    await sendPanelWithEmojiFallback(privatePanelsComponents(user, hasCallAccess), (components) =>
+      interaction.reply({ components, flags: ["Ephemeral", "IsComponentsV2"], allowedMentions: { parse: [] } }));
   } else if (interaction.customId === prismaButtonId) await openPrismaPanel(interaction);
   else if (interaction.customId === callButtonId) await openCallPanel(interaction);
   else return false;

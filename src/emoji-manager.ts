@@ -1,10 +1,11 @@
-import { ActionRowBuilder, ButtonBuilder, ButtonStyle, type Client } from "discord.js";
+import { ActionRowBuilder, ButtonBuilder, ButtonStyle, ComponentType, DiscordAPIError, type APIContainerComponent, type Client } from "discord.js";
 import path from "node:path";
 import { config } from "./config.js";
 
 const galleryEmojis: { empty?: string; full?: string; details?: string; trash?: string; warning?: string; instagram?: string; comment?: string } = {};
 const verificationEmojis: { start?: string } = {};
 const paginationEmojis: { previous?: string; next?: string } = {};
+export const callPanelEmojis: { open?: string; add?: string; remove?: string } = {};
 export const aiPanelEmojis: { birthday?: string; memory?: string; mention?: string; trash?: string; close?: string } = {};
 
 export function verificationStartEmoji(): string | undefined {
@@ -34,6 +35,24 @@ export function lfgCloseEmoji(): string | undefined {
 export function previousPageEmoji(): string | undefined { return paginationEmojis.previous; }
 export function nextPageEmoji(): string | undefined { return paginationEmojis.next; }
 
+export async function sendPanelWithEmojiFallback(
+  components: APIContainerComponent[],
+  send: (components: APIContainerComponent[]) => Promise<unknown>,
+): Promise<void> {
+  try {
+    await send(components);
+  } catch (error) {
+    if (!(error instanceof DiscordAPIError) || !JSON.stringify(error.rawError).includes("COMPONENT_INVALID_EMOJI")) throw error;
+    const fallback = components.map((container) => ({ ...container, components: container.components.map((component) => {
+      if (component.type !== ComponentType.Section || component.accessory.type !== ComponentType.Button
+        || !("emoji" in component.accessory) || !component.accessory.emoji?.id) return component;
+      return { ...component, accessory: { ...component.accessory, emoji: undefined } };
+    }) }));
+    console.warn("[EMOJIS] O Discord rejeitou um emoji personalizado; reenviando o painel sem os ícones personalizados.");
+    await send(fallback);
+  }
+}
+
 export async function setupCustomEmojis(client: Client): Promise<void> {
   if (!config.guildId) {
     console.warn("[EMOJIS] DISCORD_GUILD_ID não definido; usando símbolos padrão.");
@@ -57,7 +76,7 @@ export async function setupCustomEmojis(client: Client): Promise<void> {
       }
     };
 
-    const [empty, full, details, trash, warning, instagram, comment, verificationStart, aiBirthday, aiMemory, aiMention, aiClose, paginationPrevious, paginationNext] = await Promise.all([
+    const [empty, full, details, trash, warning, instagram, comment, verificationStart, aiBirthday, aiMemory, aiMention, aiClose, paginationPrevious, paginationNext, callOpen, callAdd, callRemove] = await Promise.all([
       ensure("coracao_vazio_galeria_v3", "heart.png", "Ícone branco da galeria"),
       ensure("coracao_cheio_galeria", "heart-fill.png", "Ícone branco da galeria"),
       ensure("icone_detalhes_branco", "line.png", "Ícone branco da galeria"),
@@ -72,10 +91,14 @@ export async function setupCustomEmojis(client: Client): Promise<void> {
       ensure("prisma_ai_fechar", "close.png", "Ícone de remover apelido da Prisma IA"),
       ensure("paginacao_voltar", "de-volta.png", "Ícone do botão de página anterior"),
       ensure("paginacao_proxima", "proximo.png", "Ícone do botão de próxima página"),
+      ensure("lfg_som_musical", "som-musical.png", "Ícone de abertura do painel de Call"),
+      ensure("call_personalizada_adicionar", "mais.png", "Ícone de adicionar membro à call"),
+      ensure("call_personalizada_remover", "minimize-o-sinal.png", "Ícone de remover membro da call"),
     ]);
     Object.assign(galleryEmojis, { empty, full, details, trash, warning, instagram, comment });
     Object.assign(verificationEmojis, { start: verificationStart });
     Object.assign(paginationEmojis, { previous: paginationPrevious, next: paginationNext });
+    Object.assign(callPanelEmojis, { open: callOpen, add: callAdd, remove: callRemove });
     Object.assign(aiPanelEmojis, { birthday: aiBirthday, memory: aiMemory, mention: aiMention, trash, close: aiClose });
   } catch (error) {
     console.error("[EMOJIS] Falha ao carregar ícones; usando símbolos padrão:", error);

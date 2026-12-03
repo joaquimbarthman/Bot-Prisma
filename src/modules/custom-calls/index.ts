@@ -6,6 +6,7 @@ import {
   type VoiceChannel, type VoiceState,
 } from "discord.js";
 import { config } from "../../config.js";
+import { callPanelEmojis, galleryTrashEmoji, previousPageEmoji, sendPanelWithEmojiFallback } from "../../emoji-manager.js";
 import { panelDisplayFirstName } from "../../utils/panel-display-name.js";
 import { CUSTOM_CALL_EMOJI, deleteCustomCallRecord, getCustomCall, getCustomCallByChannel, getCustomCallMembers, listCustomCalls, saveCustomCall, type CustomCall } from "./store.js";
 
@@ -117,7 +118,7 @@ function membersCard(channel: VoiceChannel, ownerId: string): APIContainerCompon
 
 function backCard(channel: VoiceChannel): APIContainerComponent {
   return actionCard("**Voltar ao painel**\n-# Retorne às configurações da sua call.",
-    `back:${channel.id}`, "Voltar", ButtonStyle.Secondary, "↩️");
+    `back:${channel.id}`, "Voltar", ButtonStyle.Secondary, previousPageEmoji() ?? "↩️");
 }
 
 function callPanel(channel: VoiceChannel | null, interaction: CallPanelInteraction, feedback?: string): APIContainerComponent[] {
@@ -129,11 +130,11 @@ function callPanel(channel: VoiceChannel | null, interaction: CallPanelInteracti
     textCard(`**Canal de voz**\n<#${channel.id}>`),
     membersCard(channel, interaction.user.id),
     actionCard("**Adicionar membro**\n-# Conceda acesso à sua call para uma pessoa.",
-      `add:${channel.id}`, "Adicionar", ButtonStyle.Success, "➕"),
+      `add:${channel.id}`, "Adicionar", ButtonStyle.Success, callPanelEmojis.add ?? "➕"),
     actionCard("**Remover membro**\n-# Retire o acesso de uma pessoa da sua call.",
-      `remove:${channel.id}`, "Remover", ButtonStyle.Secondary, "✖️"),
+      `remove:${channel.id}`, "Remover", ButtonStyle.Secondary, callPanelEmojis.remove ?? "✖️"),
     actionCard("**Apagar Call**\n-# Esta ação remove o canal de voz.",
-      `delete:${channel.id}`, "Apagar", ButtonStyle.Danger, "🗑️"),
+      `delete:${channel.id}`, "Apagar", ButtonStyle.Danger, galleryTrashEmoji() ?? "🗑️"),
     ...(feedback ? [textCard(feedback)] : []),
   ];
 }
@@ -229,7 +230,8 @@ async function createCall(interaction: CallPanelInteraction, guild: Guild): Prom
 }
 
 async function editPanel(interaction: CallPanelInteraction, components: APIContainerComponent[]): Promise<void> {
-  await interaction.editReply({ components, flags: ["IsComponentsV2"], allowedMentions: { parse: [] } });
+  await sendPanelWithEmojiFallback(components, (panel) =>
+    interaction.editReply({ components: panel, flags: ["IsComponentsV2"], allowedMentions: { parse: [] } }));
 }
 
 export async function openCallPanel(interaction: ButtonInteraction): Promise<void> {
@@ -326,7 +328,7 @@ export async function handleCustomCallInteraction(interaction: Interaction): Pro
       await editPanel(interaction, [
         welcomeContainer(interaction),
         actionCard("**Apagar Call Personalizada**\n-# Essa ação não pode ser desfeita.",
-          `confirm-delete:${channel.id}`, "Apagar", ButtonStyle.Danger, "🗑️"),
+          `confirm-delete:${channel.id}`, "Apagar", ButtonStyle.Danger, galleryTrashEmoji() ?? "🗑️"),
         backCard(channel),
       ]);
       return;
