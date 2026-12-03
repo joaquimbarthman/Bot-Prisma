@@ -3,7 +3,7 @@ import {
   type APIContainerComponent, type Client, type Interaction, type User,
 } from "discord.js";
 import { config } from "../config.js";
-import { aiPanelEmojis, lfgSoundEmoji } from "../emoji-manager.js";
+import { aiPanelEmojis } from "../emoji-manager.js";
 import { openPrismaPanel, userWelcomeContainer } from "./ai/panel.js";
 import { openCallPanel } from "./custom-calls/index.js";
 import { hasButtonWithCustomId } from "./reports/index.js";
@@ -40,7 +40,7 @@ export function privatePanelsComponents(user: User | GuildMember, hasCallAccess:
     {
       text: "**Painel da sua call**\n-# Crie seu espaço ou gerencie uma call que já existe.",
       button: new ButtonBuilder().setCustomId(callButtonId).setLabel("Abrir painel")
-        .setEmoji(lfgSoundEmoji() ?? "🎵").setStyle(ButtonStyle.Success),
+        .setEmoji("🎵").setStyle(ButtonStyle.Success),
     },
   ];
   const controls: APIContainerComponent[] = (hasCallAccess ? sections : sections.slice(0, 1)).map(({ text, button }) => ({
@@ -104,11 +104,19 @@ export async function handlePanelsInteraction(interaction: Interaction): Promise
   const isCallControl = customId.startsWith("custom-call:") || (isPanelButton && customId === callButtonId);
   if (!isPanelButton && !isCallControl) return false;
 
-  const hasCallAccess = config.privilegedRoleIds.some((roleId) =>
-    member instanceof GuildMember ? member.roles.cache.has(roleId) : member.roles.includes(roleId));
+  const roleIds = member instanceof GuildMember ? [...member.roles.cache.keys()] : member.roles;
+  const guild = interaction.guild;
+  const illustriousRole = guild?.roles.cache.get(config.privilegedRoleIds[0]);
+  const hasCallAccess = interaction.user.id === guild?.ownerId
+    || interaction.memberPermissions.has(PermissionFlagsBits.Administrator)
+    || config.privilegedRoleIds.some((roleId) => roleIds.includes(roleId))
+    || (illustriousRole !== undefined && roleIds.some((roleId) => {
+      const role = guild?.roles.cache.get(roleId);
+      return role !== undefined && role.comparePositionTo(illustriousRole) > 0;
+    }));
   if (isCallControl && !hasCallAccess) {
     await interaction.reply({
-      content: `Este painel é exclusivo para quem tem o cargo Ilustres ou Boosters.`,
+      content: "Este painel é exclusivo para Boosters, Ilustres, membros com cargo acima de Ilustres, administradores e o dono do servidor.",
       flags: ["Ephemeral"],
       allowedMentions: { parse: [] },
     });

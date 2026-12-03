@@ -1,6 +1,7 @@
-export const PRISMA_AI_VERSION = "v3.26";
+export const PRISMA_AI_VERSION = "v3.27";
 
 export const PRISMA_AI_LATEST_UPDATE = [
+  "Corrigimos um erro de emoji que impedia a abertura do painel de Call. O painel está disponível para Boosters, Ilustres, membros com cargo acima de Ilustres, administradores e o dono do servidor.",
   "Ilustres e Boosters agora têm acesso ao painel de Call e podem conversar com a Prisma nos canais habilitados em qualquer dia da semana.",
   "A Prisma voltou a responder em canais elegíveis que permitem ler o histórico, mesmo quando a categoria só permite visualizar os canais.",
   "Você pode chamar a Prisma pelo texto das calls comunitárias e no chat de games. No chat de games, ela responde com base na mensagem atual.",
@@ -33,6 +34,7 @@ export const PRISMA_AI_LATEST_UPDATE = [
 ] as const;
 
 export const PRISMA_AI_CAPABILITIES = [
+  "Oferecer o painel de Call para Boosters, Ilustres, membros com cargo acima de Ilustres, administradores e o dono do servidor.",
   "Conversar em canais, tópicos e no chat de texto de calls comunitárias elegíveis, com acesso controlado pelo /prismachannel.",
   "Reconhecer a mesma pessoa em canais diferentes e usar preferências pessoais quando a origem da memória permite o compartilhamento.",
   "Consolidar automaticamente resumos de conversas em registros semanais e mensais.",
