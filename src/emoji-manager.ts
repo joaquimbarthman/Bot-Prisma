@@ -75,7 +75,7 @@ export async function setupCustomEmojis(client: Client): Promise<void> {
       emojis.find((emoji) => emoji.name === name)
       ?? guild.emojis.create({ attachment: path.resolve("assets", file), name, reason });
 
-    const [empty, full, details, trash, warning, instagram, comment, block, check, verificationStart, aiUser, aiBirthday, aiMemory, aiMention, aiSpontaneous, aiHumor, aiReset, aiClose, lfgSound, customCallAdd, customCallRemove, paginationPrevious, paginationNext] = await Promise.all([
+    const [empty, full, details, trash, warning, instagram, comment, block, check, verificationStart, aiUser, aiBirthday, aiMemory, aiMention, aiSpontaneous, aiReset, aiClose, lfgSound, customCallAdd, customCallRemove, paginationPrevious, paginationNext] = await Promise.all([
       ensure("coracao_vazio_galeria_v3", "heart.png", "Ícone branco da galeria"),
       ensure("coracao_cheio_galeria", "heart-fill.png", "Ícone branco da galeria"),
       ensure("icone_detalhes_branco", "line.png", "Ícone branco da galeria"),
@@ -91,7 +91,6 @@ export async function setupCustomEmojis(client: Client): Promise<void> {
       ensure("prisma_ai_memoria", "lasca.png", "Ícone do painel Prisma IA"),
       ensure("prisma_ai_mencao", "em.png", "Ícone do painel Prisma IA"),
       ensure("prisma_ai_espontanea", "simbolo-flash.png", "Ícone do painel Prisma IA"),
-      ensure("prisma_ai_humor", "humor.png", "Ícone do painel Prisma IA"),
       ensure("prisma_ai_recarregar", "recarregar.png", "Ícone de reiniciar relação da Prisma IA"),
       ensure("prisma_ai_fechar", "close.png", "Ícone de remover apelido da Prisma IA"),
       ensure("lfg_som_musical", "som-musical.png", "Ícone usado na verificação e nas calls personalizadas"),
@@ -104,9 +103,9 @@ export async function setupCustomEmojis(client: Client): Promise<void> {
     Object.assign(moderationEmojis, { block: block.id, check: check.id });
     Object.assign(verificationEmojis, { start: verificationStart.id });
     Object.assign(lfgEmojis, { close: aiClose.id, sound: lfgSound.id });
-    Object.assign(customCallEmojis, { add: customCallAdd.id, remove: customCallRemove.id, members: aiUser.id, emoji: aiHumor.id, trash: trash.id });
+    Object.assign(customCallEmojis, { add: customCallAdd.id, remove: customCallRemove.id, members: aiUser.id, emoji: aiMemory.id, trash: trash.id });
     Object.assign(paginationEmojis, { previous: paginationPrevious.id, next: paginationNext.id });
-    Object.assign(aiPanelEmojis, { user: aiUser.id, birthday: aiBirthday.id, memory: aiMemory.id, mention: aiMention.id, spontaneous: aiSpontaneous.id, humor: aiHumor.id, trash: trash.id, reset: aiReset.id, close: aiClose.id });
+    Object.assign(aiPanelEmojis, { user: aiUser.id, birthday: aiBirthday.id, memory: aiMemory.id, mention: aiMention.id, spontaneous: aiSpontaneous.id, humor: aiMemory.id, trash: trash.id, reset: aiReset.id, close: aiClose.id });
     console.log("[EMOJIS] Ícones personalizados carregados.");
   } catch (error) {
     console.error("[EMOJIS] Falha ao carregar ícones; usando símbolos padrão:", error);

@@ -35,7 +35,7 @@ export function privatePanelsComponents(user: User | GuildMember, hasCallAccess:
     {
       text: "**Seu painel da Prisma**\n-# Acompanhe o vínculo e ajuste seu perfil.",
       button: new ButtonBuilder().setCustomId(prismaButtonId).setLabel("Abrir painel")
-        .setEmoji(aiPanelEmojis.humor ?? "😊").setStyle(ButtonStyle.Secondary),
+        .setEmoji(aiPanelEmojis.humor ?? "💾").setStyle(ButtonStyle.Secondary),
     },
     {
       text: "**Painel da sua call**\n-# Crie seu espaço ou gerencie uma call que já existe.",
