@@ -8,7 +8,7 @@ export function backToPanelsMenu(): APIContainerComponent {
     type: ComponentType.Container,
     components: [{
       type: ComponentType.Section,
-      components: [{ type: ComponentType.TextDisplay, content: "**Voltar ao menu de painéis**" }],
+      components: [{ type: ComponentType.TextDisplay, content: "**Voltar ao menu de painéis**\n-# Retorne ao menu para escolher outro painel." }],
       accessory: new ButtonBuilder().setCustomId(panelsBackButtonId).setLabel("Voltar")
         .setEmoji(previousPageEmoji() ?? "↩️").setStyle(ButtonStyle.Secondary).toJSON(),
     }],
