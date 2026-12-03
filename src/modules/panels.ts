@@ -6,6 +6,7 @@ import { config } from "../config.js";
 import { aiPanelEmojis, callPanelEmojis, sendPanelWithEmojiFallback } from "../emoji-manager.js";
 import { openPrismaPanel, userWelcomeContainer } from "./ai/panel.js";
 import { openCallPanel } from "./custom-calls/index.js";
+import { panelsBackButtonId } from "./panel-navigation.js";
 import { hasButtonWithCustomId } from "./reports/index.js";
 
 const prismaButtonId = "panels:prisma";
@@ -100,7 +101,8 @@ export async function handlePanelsInteraction(interaction: Interaction): Promise
   if (!(interaction.isMessageComponent() || interaction.isModalSubmit()) || !interaction.inGuild()) return false;
   const { customId, member } = interaction;
   const isPanelButton = interaction.isButton() && interaction.channelId === config.panelsChannelId
-    && [menuButtonId, prismaButtonId, callButtonId].includes(customId);
+    && ([menuButtonId, prismaButtonId, callButtonId].includes(customId)
+      || (customId === panelsBackButtonId && interaction.message.flags.has("Ephemeral")));
   const isCallControl = customId.startsWith("custom-call:") || (isPanelButton && customId === callButtonId);
   if (!isPanelButton && !isCallControl) return false;
 
@@ -123,10 +125,16 @@ export async function handlePanelsInteraction(interaction: Interaction): Promise
     return true;
   }
   if (!isPanelButton || !interaction.isButton()) return false;
-  if (interaction.customId === menuButtonId) {
+  if (interaction.customId === menuButtonId || interaction.customId === panelsBackButtonId) {
     const user = member instanceof GuildMember ? member : interaction.user;
-    await sendPanelWithEmojiFallback(privatePanelsComponents(user, hasCallAccess), (components) =>
-      interaction.reply({ components, flags: ["Ephemeral", "IsComponentsV2"], allowedMentions: { parse: [] } }));
+    const menu = privatePanelsComponents(user, hasCallAccess);
+    if (interaction.customId === panelsBackButtonId) {
+      await interaction.deferUpdate();
+      await sendPanelWithEmojiFallback(menu, (components) => interaction.editReply({ components, allowedMentions: { parse: [] } }));
+    } else {
+      await sendPanelWithEmojiFallback(menu, (components) =>
+        interaction.reply({ components, flags: ["Ephemeral", "IsComponentsV2"], allowedMentions: { parse: [] } }));
+    }
   } else if (interaction.customId === prismaButtonId) await openPrismaPanel(interaction);
   else if (interaction.customId === callButtonId) await openCallPanel(interaction);
   else return false;

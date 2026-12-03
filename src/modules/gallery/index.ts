@@ -61,7 +61,7 @@ function deleteConfirmationComponents(messageId: string, result?: "confirmed" | 
         accessory: new ButtonBuilder()
           .setCustomId(`galeria:excluir-cancel:${messageId}`)
           .setLabel("Voltar")
-          .setEmoji(previousPageEmoji() ?? galleryCloseEmoji() ?? "↩️")
+          .setEmoji(galleryCloseEmoji() ?? "✖️")
           .setStyle(ButtonStyle.Secondary)
           .toJSON(),
       }],

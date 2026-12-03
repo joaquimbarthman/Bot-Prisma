@@ -7,6 +7,7 @@ import {
 } from "discord.js";
 import { config } from "../../config.js";
 import { callPanelEmojis, galleryTrashEmoji, previousPageEmoji, sendPanelWithEmojiFallback } from "../../emoji-manager.js";
+import { backToPanelsMenu } from "../panel-navigation.js";
 import { panelDisplayFirstName } from "../../utils/panel-display-name.js";
 import { CUSTOM_CALL_EMOJI, deleteCustomCallRecord, getCustomCall, getCustomCallByChannel, getCustomCallMembers, listCustomCalls, saveCustomCall, type CustomCall } from "./store.js";
 
@@ -123,7 +124,10 @@ function backCard(channel: VoiceChannel): APIContainerComponent {
 
 function callPanel(channel: VoiceChannel | null, interaction: CallPanelInteraction, feedback?: string): APIContainerComponent[] {
   if (!channel) {
-    return [actionCard("**Criar Call Personalizada**\n-# Você ainda não possui uma call criada.", "create", "Criar Call", ButtonStyle.Primary)];
+    return [
+      actionCard("**Criar Call Personalizada**\n-# Você ainda não possui uma call criada.", "create", "Criar Call", ButtonStyle.Primary),
+      backToPanelsMenu(),
+    ];
   }
   return [
     welcomeContainer(interaction),
@@ -136,6 +140,7 @@ function callPanel(channel: VoiceChannel | null, interaction: CallPanelInteracti
     actionCard("**Apagar Call**\n-# Esta ação remove o canal de voz.",
       `delete:${channel.id}`, "Apagar", ButtonStyle.Danger, galleryTrashEmoji() ?? "🗑️"),
     ...(feedback ? [textCard(feedback)] : []),
+    backToPanelsMenu(),
   ];
 }
 

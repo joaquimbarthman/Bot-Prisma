@@ -1,10 +1,12 @@
 import {
   ActionRowBuilder, ButtonBuilder, ButtonStyle, ComponentType, escapeMarkdown, GuildMember, ModalBuilder, SeparatorSpacingSize,
   TextInputBuilder, TextInputStyle, type APIComponentInContainer, type APIContainerComponent, type ButtonInteraction, type Interaction,
+  type ModalSubmitInteraction,
 } from "discord.js";
 import { config } from "../../config.js";
-import { aiPanelEmojis, previousPageEmoji } from "../../emoji-manager.js";
+import { aiPanelEmojis, previousPageEmoji, sendPanelWithEmojiFallback } from "../../emoji-manager.js";
 import { panelDisplayFirstName } from "../../utils/panel-display-name.js";
+import { backToPanelsMenu } from "../panel-navigation.js";
 import { statedBirthday } from "./birthday.js";
 import { clearOpenTopicsForUser } from "./participation.js";
 import { cancelOtherUserTurns } from "./conversation-access.js";
@@ -88,6 +90,7 @@ export function userPanelComponents(user: Identity, settings: UserSettings, rela
     card(panelActionSection("Aniversário", settings.birthday || "Não informado", "prisma-ai:birthday", "Alterar", ButtonStyle.Secondary, aiPanelEmojis.birthday ?? "🎂")),
     card(panelActionSection("Apagar histórico", "Remove conversas salvas, memórias e vínculo.", "prisma-ai:clear-history", "Apagar", ButtonStyle.Danger, aiPanelEmojis.trash ?? "🗑️")),
     ...(feedback ? [card({ type: ComponentType.TextDisplay, content: feedback })] : []),
+    backToPanelsMenu(),
   ];
 }
 
@@ -97,10 +100,15 @@ async function userPanel(interaction: Interaction, feedback?: string): Promise<A
   return userPanelComponents(user, settings, state.relationship, feedback);
 }
 
+async function editUserPanel(interaction: ButtonInteraction | ModalSubmitInteraction, feedback?: string): Promise<void> {
+  await sendPanelWithEmojiFallback(await userPanel(interaction, feedback), (components) =>
+    interaction.editReply({ flags: ["IsComponentsV2"], components, allowedMentions: { parse: [] } }));
+}
+
 export async function openPrismaPanel(interaction: ButtonInteraction): Promise<void> {
   if (interaction.message.flags.has("Ephemeral")) await interaction.deferUpdate();
   else await interaction.deferReply({ flags: ["Ephemeral"] });
-  await interaction.editReply({ flags: ["IsComponentsV2"], components: await userPanel(interaction), allowedMentions: { parse: [] } });
+  await editUserPanel(interaction);
 }
 
 export async function handlePanelInteraction(interaction: Interaction): Promise<boolean> {
@@ -110,7 +118,7 @@ export async function handlePanelInteraction(interaction: Interaction): Promise<
   const action = interaction.customId.slice(prefix.length);
   if (interaction.isButton() && (["profile-details", "privacy-details", "panel-back", "conversation-preferences"].includes(action) || action.startsWith("toggle-"))) {
     await interaction.deferUpdate();
-    await interaction.editReply({ components: await userPanel(interaction), allowedMentions: { parse: [] } });
+    await editUserPanel(interaction);
     return true;
   }
   if (interaction.isButton() && (action === "nickname" || action === "birthday")) {
@@ -125,14 +133,12 @@ export async function handlePanelInteraction(interaction: Interaction): Promise<
     return true;
   }
   if (interaction.isButton() && action === "clear-history") {
-    await interaction.update({
-      components: [
-        userWelcomeContainer(identity(interaction)),
-        card(panelActionSection("Apagar histórico", "Isso apaga suas conversas salvas, memórias e o vínculo com a Prisma.",
-          prefix + "erase-history", "Apagar", ButtonStyle.Danger, aiPanelEmojis.trash ?? "🗑️")),
-        backToUserPanelContainer(),
-      ],
-    });
+    await sendPanelWithEmojiFallback([
+      userWelcomeContainer(identity(interaction)),
+      card(panelActionSection("Apagar histórico", "Isso apaga suas conversas salvas, memórias e o vínculo com a Prisma.",
+        prefix + "erase-history", "Apagar", ButtonStyle.Danger, aiPanelEmojis.trash ?? "🗑️")),
+      backToUserPanelContainer(),
+    ], (components) => interaction.update({ components }));
     return true;
   }
   if (interaction.isButton() && (action === "erase-history" || action === "cancel")) {
@@ -144,10 +150,7 @@ export async function handlePanelInteraction(interaction: Interaction): Promise<
         clearOpenTopicsForUser(userId);
       });
     }
-    await interaction.editReply({
-      components: await userPanel(interaction, action === "erase-history" ? "Histórico, memórias e vínculo apagados." : undefined),
-      allowedMentions: { parse: [] },
-    });
+    await editUserPanel(interaction, action === "erase-history" ? "Histórico, memórias e vínculo apagados." : undefined);
     return true;
   }
   if (interaction.isModalSubmit() && interaction.isFromMessage() && (action === "nickname-save" || action === "birthday-save")) {
@@ -156,11 +159,11 @@ export async function handlePanelInteraction(interaction: Interaction): Promise<
     const nickname = action === "nickname-save";
     const value = nickname ? sanitizeNickname(input) : /^\d{2}\/\d{2}$/.test(input) ? statedBirthday(`nasci ${input}`) : null;
     if (!value) {
-      await interaction.editReply({ components: await userPanel(interaction, nickname ? "Informe um apelido válido." : "Informe uma data válida no formato DD/MM."), allowedMentions: { parse: [] } });
+      await editUserPanel(interaction, nickname ? "Informe um apelido válido." : "Informe uma data válida no formato DD/MM.");
       return true;
     }
     await withPrismaConversation(userId, () => updateSettings(userId, nickname ? { nickname: value } : { birthday: value }));
-    await interaction.editReply({ components: await userPanel(interaction), allowedMentions: { parse: [] } });
+    await editUserPanel(interaction);
     return true;
   }
   if (interaction.isRepliable()) {
