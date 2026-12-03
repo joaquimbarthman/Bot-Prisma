@@ -1,4 +1,6 @@
 import { ActionRowBuilder, ButtonBuilder, ButtonStyle, ComponentType, DiscordAPIError, type APIContainerComponent, type Client } from "discord.js";
+import { createHash } from "node:crypto";
+import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { config } from "./config.js";
 
@@ -61,10 +63,14 @@ export async function setupCustomEmojis(client: Client): Promise<void> {
   try {
     const guild = await client.guilds.fetch(config.guildId);
     const emojis = await guild.emojis.fetch();
-    const ensure = async (name: string, file: string, reason: string): Promise<string | undefined> => {
+    const ensure = async (name: string, file: string, reason: string, versionByContent = false): Promise<string | undefined> => {
       try {
-        const emoji = emojis.find((emoji) => emoji.name === name)
-          ?? await guild.emojis.create({ attachment: path.resolve("assets", file), name, reason });
+        const filePath = path.resolve("assets", file);
+        const attachment = versionByContent ? await readFile(filePath) : filePath;
+        const emojiName = typeof attachment === "string" ? name
+          : `${name}_${createHash("sha256").update(attachment).digest("hex").slice(0, 8)}`;
+        const emoji = emojis.find((emoji) => emoji.name === emojiName && emoji.available !== false)
+          ?? await guild.emojis.create({ attachment, name: emojiName, reason });
         if (emoji.available === false) {
           console.warn(`[EMOJIS] ${name} está indisponível; usando o símbolo padrão.`);
           return undefined;
@@ -77,7 +83,7 @@ export async function setupCustomEmojis(client: Client): Promise<void> {
     };
 
     const [empty, full, details, trash, warning, instagram, comment, verificationStart, aiBirthday, aiMemory, aiMention, aiClose, paginationPrevious, paginationNext, callOpen, callAdd, callRemove] = await Promise.all([
-      ensure("coracao_vazio_galeria_v3", "heart.png", "Ícone branco da galeria"),
+      ensure("coracao_vazio_galeria", "heart.png", "Ícone de coração vazio da galeria", true),
       ensure("coracao_cheio_galeria", "heart-fill.png", "Ícone branco da galeria"),
       ensure("icone_detalhes_branco", "line.png", "Ícone branco da galeria"),
       ensure("icone_lixo_branco", "trash.png", "Ícone branco da galeria"),
