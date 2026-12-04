@@ -3,7 +3,7 @@ import path from "node:path";
 import { createClient } from "@supabase/supabase-js";
 import { config } from "../../config.js";
 
-export const CUSTOM_CALL_EMOJI = "🔊";
+export const CUSTOM_CALL_EMOJI = "🫧";
 
 export type CustomCall = { id: string; guildId: string; ownerId: string; voiceChannelId: string; roleId: string | null; emoji?: string; createdAt: string; updatedAt: string };
 export type CustomCallMember = { id: string; customCallId: string; userId: string; addedAt: string };
