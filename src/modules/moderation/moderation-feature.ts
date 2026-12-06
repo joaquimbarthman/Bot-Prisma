@@ -1,6 +1,7 @@
 import { ButtonBuilder, ButtonStyle, ComponentType, escapeMarkdown, MessageFlags, PermissionFlagsBits, type APIContainerComponent, type ButtonInteraction, type ChatInputCommandInteraction, type Client, type Guild, type Message, type TextChannel, type User } from "discord.js";
 import { aiModeration } from "./ai.js";
 import { config } from "../../config.js";
+import { verificationBlockEmoji, verificationCheckEmoji } from "../../emoji-manager.js";
 import { localModeration } from "./filter.js";
 import { hasCensorshipBypassRole } from "./exemptions.js";
 import { getModerationState, isAiMonitoringActive, recordWarning, resetModerationState } from "./state.js";
@@ -253,7 +254,7 @@ export async function handleModerationMessage(client: Client, message: Message):
       components: [{
         type: ComponentType.Section,
         components: [{ type: ComponentType.TextDisplay, content: "**Banir membro**\n-# Remova a pessoa do servidor e apague as mensagens recentes." }],
-        accessory: new ButtonBuilder().setCustomId(`moderacao:banir:${message.author.id}`).setLabel("Banir").setEmoji("🚫").setStyle(ButtonStyle.Danger).toJSON(),
+        accessory: new ButtonBuilder().setCustomId(`moderacao:banir:${message.author.id}`).setLabel("Banir").setEmoji(verificationBlockEmoji() ?? "🚫").setStyle(ButtonStyle.Danger).toJSON(),
       }],
     },
     {
@@ -261,7 +262,7 @@ export async function handleModerationMessage(client: Client, message: Message):
       components: [{
         type: ComponentType.Section,
         components: [{ type: ComponentType.TextDisplay, content: "**Restaurar confiança**\n-# Zere os avisos, restaure a confiança e remova castigos." }],
-        accessory: new ButtonBuilder().setCustomId(`moderacao:confiar:${message.author.id}`).setLabel("Confiar").setEmoji("✅").setStyle(ButtonStyle.Success).toJSON(),
+        accessory: new ButtonBuilder().setCustomId(`moderacao:confiar:${message.author.id}`).setLabel("Confiar").setEmoji(verificationCheckEmoji() ?? "✅").setStyle(ButtonStyle.Success).toJSON(),
       }],
     },
   );

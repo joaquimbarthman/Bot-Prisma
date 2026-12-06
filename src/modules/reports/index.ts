@@ -15,7 +15,7 @@ import {
   type TextChannel,
 } from "discord.js";
 import { config } from "../../config.js";
-import { lfgCloseEmoji, reportWarningEmoji } from "../../emoji-manager.js";
+import { lfgCloseEmoji, reportWarningEmoji, verificationBlockEmoji, verificationCheckEmoji } from "../../emoji-manager.js";
 
 type ReportStatus = "pending" | "resolved" | "unresolved" | "closed";
 type ReportState = { userId: string; status: ReportStatus };
@@ -140,7 +140,7 @@ function reportComponents(userId: string, status: ReportStatus, avatarUrl?: stri
       components: [{
         type: ComponentType.Section,
         components: [{ type: ComponentType.TextDisplay, content: "**Marcar como resolvido**\n-# Finalize o atendimento com uma solução registrada." }],
-        accessory: new ButtonBuilder().setCustomId("report:resolved").setLabel("Resolvido").setEmoji("✅").setStyle(ButtonStyle.Success).setDisabled(finished).toJSON(),
+        accessory: new ButtonBuilder().setCustomId("report:resolved").setLabel("Resolvido").setEmoji(verificationCheckEmoji() ?? "✅").setStyle(ButtonStyle.Success).setDisabled(finished).toJSON(),
       }],
     },
     {
@@ -148,7 +148,7 @@ function reportComponents(userId: string, status: ReportStatus, avatarUrl?: stri
       components: [{
         type: ComponentType.Section,
         components: [{ type: ComponentType.TextDisplay, content: "**Marcar como não resolvido**\n-# Finalize quando não for possível solucionar o atendimento." }],
-        accessory: new ButtonBuilder().setCustomId("report:unresolved").setLabel("Não resolvido").setEmoji("🚫").setStyle(ButtonStyle.Danger).setDisabled(finished).toJSON(),
+        accessory: new ButtonBuilder().setCustomId("report:unresolved").setLabel("Não resolvido").setEmoji(verificationBlockEmoji() ?? "🚫").setStyle(ButtonStyle.Danger).setDisabled(finished).toJSON(),
       }],
     },
     {

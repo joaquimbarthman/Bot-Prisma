@@ -20,7 +20,7 @@ import {
   type TextChannel,
 } from "discord.js";
 import { config } from "../../config.js";
-import { verificationCloseEmoji, verificationStartEmoji } from "../../emoji-manager.js";
+import { verificationBlockEmoji, verificationCheckEmoji, verificationCloseEmoji, verificationStartEmoji, verificationTakeEmoji } from "../../emoji-manager.js";
 import { deletePrivateReplyAfter } from "../../utils/private-reply.js";
 
 const verification = config.verification;
@@ -148,7 +148,7 @@ function staffPanelComponents(state: State, showButtons = true): APIContainerCom
       components: [{
         type: ComponentType.Section,
         components: [{ type: ComponentType.TextDisplay, content: "**Assumir atendimento**\n-# Torne-se responsável por conduzir esta verificação." }],
-        accessory: new ButtonBuilder().setCustomId("verification:take").setLabel("Assumir").setEmoji("👤").setStyle(ButtonStyle.Primary).toJSON(),
+        accessory: new ButtonBuilder().setCustomId("verification:take").setLabel("Assumir").setEmoji(verificationTakeEmoji() ?? "👤").setStyle(ButtonStyle.Primary).toJSON(),
       }],
     },
     {
@@ -156,7 +156,7 @@ function staffPanelComponents(state: State, showButtons = true): APIContainerCom
       components: [{
         type: ComponentType.Section,
         components: [{ type: ComponentType.TextDisplay, content: "**Aprovar verificação**\n-# Entregue o acesso após conferir os dados enviados." }],
-        accessory: new ButtonBuilder().setCustomId("verification:approve").setLabel("Aprovar").setEmoji("✅").setStyle(ButtonStyle.Success).setDisabled(!reviewReady).toJSON(),
+        accessory: new ButtonBuilder().setCustomId("verification:approve").setLabel("Aprovar").setEmoji(verificationCheckEmoji() ?? "✅").setStyle(ButtonStyle.Success).setDisabled(!reviewReady).toJSON(),
       }],
     },
     {
@@ -164,7 +164,7 @@ function staffPanelComponents(state: State, showButtons = true): APIContainerCom
       components: [{
         type: ComponentType.Section,
         components: [{ type: ComponentType.TextDisplay, content: "**Recusar verificação**\n-# Informe o motivo e encerre a solicitação sem aprovar." }],
-        accessory: new ButtonBuilder().setCustomId("verification:reject").setLabel("Recusar").setEmoji("🚫").setStyle(ButtonStyle.Danger).setDisabled(!reviewReady).toJSON(),
+        accessory: new ButtonBuilder().setCustomId("verification:reject").setLabel("Recusar").setEmoji(verificationBlockEmoji() ?? "🚫").setStyle(ButtonStyle.Danger).setDisabled(!reviewReady).toJSON(),
       }],
     },
     {
@@ -194,7 +194,7 @@ function approvalConfirmationComponents(userId: string, result?: "confirmed" | "
       components: [{
         type: ComponentType.Section,
         components: [{ type: ComponentType.TextDisplay, content: `**Confirmar aprovação**\n-# Aprove <@${userId}> e entregue o cargo de verificado.` }],
-        accessory: new ButtonBuilder().setCustomId("verification:approve-confirm").setLabel("Confirmar").setEmoji("✅").setStyle(ButtonStyle.Success).toJSON(),
+        accessory: new ButtonBuilder().setCustomId("verification:approve-confirm").setLabel("Confirmar").setEmoji(verificationCheckEmoji() ?? "✅").setStyle(ButtonStyle.Success).toJSON(),
       }],
     },
     {

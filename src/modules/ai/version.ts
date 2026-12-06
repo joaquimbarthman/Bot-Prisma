@@ -1,6 +1,7 @@
-export const PRISMA_AI_VERSION = "v3.28";
+export const PRISMA_AI_VERSION = "v3.29";
 
 export const PRISMA_AI_LATEST_UPDATE = [
+  "O botão Abrir painel da Prisma usa o ícone de chip. Os ícones personalizados voltaram à verificação, às denúncias, à moderação e aos convites para jogar Genshin Impact.",
   "Os painéis da Prisma e de Call agora têm um botão Voltar para o menu. Nas telas internas, Voltar leva ao painel que você estava usando.",
   "Corrigimos um erro de emoji que impedia a abertura do painel de Call. O painel está disponível para Boosters, Ilustres, membros com cargo acima de Ilustres, administradores e o dono do servidor.",
   "Ilustres e Boosters agora têm acesso ao painel de Call e podem conversar com a Prisma nos canais habilitados em qualquer dia da semana.",
