@@ -1,6 +1,7 @@
-export const PRISMA_AI_VERSION = "v3.30";
+export const PRISMA_AI_VERSION = "v3.31";
 
 export const PRISMA_AI_LATEST_UPDATE = [
+  "As respostas de pesquisa da Prisma saem sem links, inclusive quando um endereço aparece cortado.",
   "O Discord mostra a Prisma digitando enquanto ela pesquisa e prepara a resposta.",
   "O botão Abrir painel da Prisma usa o ícone de chip. Os ícones personalizados voltaram à verificação, às denúncias, à moderação e aos convites para jogar Genshin Impact.",
   "Os painéis da Prisma e de Call agora têm um botão Voltar para o menu. Nas telas internas, Voltar leva ao painel que você estava usando.",
@@ -50,7 +51,7 @@ export const PRISMA_AI_CAPABILITIES = [
   "Interpretar a intenção e as referências com o contexto disponível e adaptar o tom ao vínculo com quem escreveu.",
   "Lembrar preferências e informações úteis sem misturar conversas entre pessoas.",
   "Manter uma relação individual que evolui conforme as interações.",
-  "Pesquisar fatos públicos incertos, ausentes ou que possam ter mudado e avisar quando uma informação importante ficar sem confirmação.",
+  "Pesquisar fatos públicos incertos ou que possam ter mudado, responder sem links e avisar quando uma informação importante ficar sem confirmação.",
   "Identificar músicas pelo contexto e comentar letra, clima e significado sem inventar versos ou intenções.",
   "Responder quando o nome Prisma aparece em qualquer parte da mensagem, além de responder a menções do Discord, replies e continuações curtas no mesmo canal ou tópico. Um @everyone real pode abrir conversa quando traz uma pergunta ou convite.",
   "Mostrar o vínculo e oferecer a todos os membros atalhos no painel para alterar apelido e aniversário e apagar conversas salvas, memórias e vínculo.",
