@@ -1,4 +1,4 @@
-import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
+import { mkdir, readFile, rename, unlink, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { config } from "../../config.js";
 
@@ -52,6 +52,52 @@ export async function getGuildConversationAccess(guildId: string): Promise<boole
 
 export function setGuildConversationAccess(guildId: string, enabled: boolean): Promise<void> {
   return writeConfig(guildAccessFile(guildId), enabled);
+}
+
+type UserRestriction = { level: 1 | 2; until: number } | { level: "manual" };
+const shortRestrictionMs = 10 * 60_000;
+const longRestrictionMs = 24 * 60 * 60_000;
+
+function userRestrictionFile(guildId: string, userId: string): string {
+  return path.resolve(config.dataDir, "prisma-restricted-users", guildId, `${userId}.json`);
+}
+
+async function readUserRestriction(guildId: string, userId: string): Promise<UserRestriction | undefined> {
+  try {
+    return JSON.parse(await readFile(userRestrictionFile(guildId, userId), "utf8"));
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
+    throw error;
+  }
+}
+
+export async function isPrismaUserRestricted(guildId: string, userId: string): Promise<boolean> {
+  const restriction = await readUserRestriction(guildId, userId);
+  return !!restriction && (restriction.level === "manual" || restriction.until > Date.now());
+}
+
+export function recordPrismaAbuse(guildId: string, userId: string, severe: boolean): Promise<1 | 2 | undefined> {
+  return withPrismaConversation(`restriction:${guildId}:${userId}`, async () => {
+    const previous = await readUserRestriction(guildId, userId);
+    const now = Date.now();
+    if (previous && (previous.level === "manual" || previous.until > now)) return;
+    const level = severe || (previous && now - previous.until < longRestrictionMs) ? 2 : 1;
+    await writeConfig(userRestrictionFile(guildId, userId), { level, until: now + (level === 1 ? shortRestrictionMs : longRestrictionMs) });
+    return level;
+  });
+}
+
+export function setPrismaUserRestriction(guildId: string, userId: string, restricted: boolean): Promise<void> {
+  return withPrismaConversation(`restriction:${guildId}:${userId}`, async () => {
+    const file = userRestrictionFile(guildId, userId);
+    if (restricted) {
+      await writeConfig(file, { level: "manual" });
+    } else {
+      await unlink(file).catch(error => {
+        if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+      });
+    }
+  });
 }
 
 function writeConfig(target: string, value: unknown): Promise<void> {

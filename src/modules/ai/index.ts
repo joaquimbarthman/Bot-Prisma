@@ -5,7 +5,7 @@ import { canChatWithPrisma, pronounFromRoles } from "./permissions.js";
 import { handlePanelInteraction } from "./panel.js";
 import { generateReply, rewriteOperatorRule, suppressUnrequestedSelfActivity, type ReplyContext } from "./provider.js";
 import { addPrismaMessage, addSpontaneous, applyPrismaStateUpdate, checkSupabaseConnection, claimBirthdayGreetings, cleanupExpired, clearPrismaThought, deletePrismaUserData, forgetPrismaTopic, getPrismaState, getPrismaThought, getSettings, lastSpontaneousAt, listPrismaOperatorRules, recentHistory, savePrismaOperatorRule, setPrismaThought, spontaneousCountToday, updateSettings } from "./store.js";
-import { getGuildConversationAccess, setGuildConversationAccess, withPrismaConversation } from "./runtime.js";
+import { getGuildConversationAccess, isPrismaUserRestricted, recordPrismaAbuse, setGuildConversationAccess, setPrismaUserRestriction, withPrismaConversation } from "./runtime.js";
 import { learnFromInteraction } from "./learning.js";
 import { buildPrismaPersonalContext, determineContextNeeds, publicGuildContext } from "./context-builder.js";
 import { selectTopicContext, type ChannelContextMessage } from "./topic-context.js";
@@ -19,12 +19,15 @@ import { callsPrisma, invitesEveryoneReply, isPrismaFollowUp, isSeriousConversat
 import { placeEmojisAtSentenceEnd } from "./reply-format.js";
 import { summarizeCompletedConversationDays } from "./daily-summary.js";
 import { currentAudience, handlePrismaChannelCommand, isLiveOnlyGameChat, mayAcceptConversation } from "./channel-policy.js";
-import { cancelChannelTurns, cancelOtherUserTurns, ConversationAccess, PrismaChannelUnavailable } from "./conversation-access.js";
+import { cancelChannelTurns, cancelOtherUserTurns, cancelRestrictedUserTurns, ConversationAccess, PrismaChannelUnavailable } from "./conversation-access.js";
 import { conversationChannelKey, schedulePrismaTurn } from "./conversation-scheduler.js";
 import { SpontaneousReservationLedger } from "./spontaneous-quota.js";
 import { memoryOrigin, originPrefix } from "./context-origin.js";
 
 const cooldowns = new Map<string, number>();
+const complexCalculationRequests = new Map<string, number[]>();
+const calculationWindowMs = 10 * 60_000;
+const calculationRequestLimit = 4;
 const lastReplies = new Map<string, { channelId: string; at: number }>();
 const latestChannelMessages = new Map<string, Message<true>>();
 const pendingInitiatives = new Map<string, { timer: NodeJS.Timeout; message: Message<true> }>();
@@ -73,6 +76,7 @@ export function startAiCleanup(client: Client): void {
     const channel = await client.channels.fetch(config.prismaAi.generalChannelId).catch(() => null);
     if (!channel?.isSendable() || channel.isDMBased()) return;
     for (const id of await claimBirthdayGreetings(date, dayMonth)) {
+      if (await isPrismaUserRestricted(channel.guild.id, id)) continue;
       const member = await channel.guild.members.fetch(id).catch(() => null);
       if (!member) continue;
       const settings = await getSettings(id);
@@ -129,6 +133,33 @@ function isDirectBotInsult(content: string, botId?: string): boolean {
   let value = normalized(content).replace(botId ? new RegExp(`<@!?${botId}>`, "g") : /$^/, "").replace(/[^a-z0-9\s]/g, " ").replace(/\s+/g, " ").trim();
   const insult = "(?:burro|burra|idiota|inutil|lerdo|lerda|lixo|otario|otaria|fracassado|fracassada|chato|chata|horrivel|ruim|bosta)";
   return new RegExp(`^(?:seu|sua)?\\s*${insult}$|\\b(?:prisma|voce|vc|tu)\\s+(?:(?:e|eh|ta)\\s+)?(?:um|uma)?\\s*(?:seu|sua)?\\s*${insult}\\b`).test(value);
+}
+
+function prismaAbuseLevel(content: string, botId: string): 1 | 2 | undefined {
+  const text = normalized(content).replace(new RegExp(`<@!?${botId}>`, "g"), "prisma")
+    .replace(/^prisma[\s,!:.-]+|[\s,!:.-]+prisma[.!?]*$/g, "").trim();
+  if (/^(?:(?:voce|vc|tu)\s+(?:deve|tem que|precisa)\s+)?(?:se mata(?:r)?|vai se matar|mate-se|se mate)(?:\s+agora)?[.!]*$/.test(text)) return 2;
+  if (/^(?:(?:voce|vc|tu)\s+(?:e|eh)\s+(?:(?:um|uma)\s+)?)?(?:(?:seu|sua)\s+)?(?:idiota|inutil|lixo|otari[oa]|fracassad[oa]|burr[oa]|bosta)[.!]*$/.test(text)) return 1;
+}
+
+function exceedsCalculationLimit(message: Message<true>, botId: string): boolean {
+  const text = normalized(message.content.replace(new RegExp(`<@!?${botId}>`, "g"), ""));
+  const operations = text.match(/(?:\d|\))\s*(?:[+−*×÷/^]|-(?=\s*\d))\s*(?=\d|\()/g) ?? [];
+  const multiStepExpression = operations.length >= 3 && operations.some(operation => /[*×÷/^]/.test(operation));
+  const asksToCalculate = /\b(?:calcula|calcule|resolve|resolva|determine|encontre|quanto (?:da|vale|e)|qual (?:e|o|a))\b/.test(text);
+  const complexTopic = /\b(?:integra(?:l|is)|derivad[ao]s?|logaritmos?|equaca[oe]s? diferencia(?:l|is)|sistema de equacoes|determinante|matriz|matrizes|autovalor(?:es)?)\b/.test(text);
+  if (!multiStepExpression && !(asksToCalculate && complexTopic)) return false;
+
+  const key = `${message.guildId}:${message.author.id}`;
+  const now = Date.now();
+  const requests = (complexCalculationRequests.get(key) ?? []).filter(at => now - at < calculationWindowMs);
+  requests.push(now);
+  if (requests.length >= calculationRequestLimit) {
+    complexCalculationRequests.delete(key);
+    return true;
+  }
+  remember(complexCalculationRequests, key, requests);
+  return false;
 }
 
 function requestsMemorySetting(content: string): boolean | null {
@@ -458,6 +489,21 @@ async function processAiMessage(client: Client, message: Message<true>, access: 
     setTimeout(() => notice.delete().catch(() => undefined), 10_000).unref();
     return true;
   }
+  const abuseLevel = addressedToPrisma && !message.mentions.users.some(user => user.id !== client.user?.id)
+    ? prismaAbuseLevel(message.content, client.user.id)
+    : undefined;
+  const calculationLimit = !abuseLevel && !operatorRuleCommand && (addressedToPrisma || followUp)
+    && exceedsCalculationLimit(message, client.user.id);
+  if (abuseLevel || calculationLimit) {
+    const level = await recordPrismaAbuse(message.guildId, message.author.id, abuseLevel === 2);
+    if (!level) return false;
+    cancelRestrictedUserTurns(message.guildId, message.author.id, access);
+    await access.reply(message, {
+      content: `Seu acesso à conversa com a Prisma foi suspenso por ${level === 1 ? "10 minutos" : "24 horas"} por ${calculationLimit ? "pedidos seguidos de cálculos complexos" : "abuso direcionado"}.`,
+      allowedMentions: { parse: [], repliedUser: false },
+    }, true);
+    return true;
+  }
 
   let settings = await services.getSettings(message.author.id);
   const personalCommand = message.content.replace(new RegExp(`^(?:<@!?${client.user.id}>|prisma)\\s*[,!:]?\\s*`, "i"), "").trim();
@@ -733,6 +779,23 @@ function publicActivity(presence: Presence): { signature: string; description: s
 }
 
 export async function handleAiInteraction(interaction: Interaction): Promise<boolean> {
+  if (interaction.isChatInputCommand() && interaction.commandName === "restriuser") {
+    if (!interaction.guildId || !interaction.memberPermissions?.has(PermissionFlagsBits.ManageGuild)) {
+      await interaction.reply({ content: "Este comando exige a permissão Gerenciar servidor.", flags: ["Ephemeral"] });
+      return true;
+    }
+    const id = interaction.options.getString("id", true).trim();
+    if (!/^\d{17,20}$/.test(id)) {
+      await interaction.reply({ content: "Informe um ID de usuário válido do Discord.", flags: ["Ephemeral"] });
+      return true;
+    }
+    const restricted = !interaction.options.getBoolean("liberar");
+    await interaction.deferReply({ flags: ["Ephemeral"] });
+    await setPrismaUserRestriction(interaction.guildId, id, restricted);
+    if (restricted) cancelRestrictedUserTurns(interaction.guildId, id);
+    await interaction.editReply(restricted ? `Acesso de ${id} à conversa com a Prisma bloqueado.` : `Acesso de ${id} à conversa com a Prisma liberado.`);
+    return true;
+  }
   if (interaction.isChatInputCommand() && interaction.commandName === "prismachannel") {
     await handlePrismaChannelCommand(interaction, invalidateChannel);
     return true;

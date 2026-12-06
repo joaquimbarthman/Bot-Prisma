@@ -1,6 +1,8 @@
-export const PRISMA_AI_VERSION = "v3.35";
+export const PRISMA_AI_VERSION = "v3.37";
 
 export const PRISMA_AI_LATEST_UPDATE = [
+  "Quatro pedidos de cálculos complexos em dez minutos acionam uma suspensão de conversa. Contas simples ficam fora dessa contagem.",
+  "A Prisma suspende a conversa por 10 minutos em caso de insulto direto e por 24 horas em caso de assédio grave detectado ou reincidência. Quem gerencia o servidor pode bloquear ou liberar o acesso por ID com /restriuser.",
   "A Prisma consulta as 100 mensagens anteriores do canal, quando disponíveis, em uma única busca no Discord. A busca acontece enquanto ela prepara o contexto pessoal, inclusive com a memória desligada.",
   "A Prisma tem mais espaço para concluir pesquisas e tenta novamente quando a resposta é cortada pelo limite de geração.",
   "A Prisma voltou ao fluxo anterior de pesquisa. O texto enviado ao chat omite links e citações cortadas.",
@@ -40,6 +42,7 @@ export const PRISMA_AI_LATEST_UPDATE = [
 ] as const;
 
 export const PRISMA_AI_CAPABILITIES = [
+  "Restringir temporariamente a conversa por abuso direcionado ou por pedidos seguidos de cálculos complexos e aplicar bloqueios por usuário no servidor com /restriuser.",
   "Usar até 100 mensagens anteriores do mesmo canal ou tópico para entender falas de outras pessoas e identificar o conteúdo e o destinatário de recados.",
   "Manter o indicador de digitação ativo enquanto pesquisa e prepara uma resposta no Discord.",
   "Voltar dos painéis privados da Prisma e de Call ao menu de painéis na mesma mensagem.",

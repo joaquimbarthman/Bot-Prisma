@@ -1,5 +1,6 @@
 import type { GuildBasedChannel, GuildMember, Message } from "discord.js";
 import { authorizedAudience, canReadPrismaChannel, canSharePublicMemory, currentAudience, type ChannelAudience } from "./channel-policy.js";
+import { isPrismaUserRestricted } from "./runtime.js";
 
 export class PrismaChannelUnavailable extends Error {}
 
@@ -15,6 +16,10 @@ export function cancelChannelTurns(guildId: string, channelId: string): void {
 
 export function cancelOtherUserTurns(userId: string, except?: ConversationAccess): void {
   for (const turn of active) if (turn !== except) turn.cancelIfUser(userId);
+}
+
+export function cancelRestrictedUserTurns(guildId: string, userId: string, except?: ConversationAccess): void {
+  for (const turn of active) if (turn !== except) turn.cancelIfGuildUser(guildId, userId);
 }
 
 export class ConversationAccess {
@@ -59,6 +64,10 @@ export class ConversationAccess {
     if (this.member.id === userId) this.controller.abort();
   }
 
+  cancelIfGuildUser(guildId: string, userId: string): void {
+    if (this.channel.guild.id === guildId) this.cancelIfUser(userId);
+  }
+
   cancelIfAffected(guildId: string, channelId: string): void {
     if (affected(this.channel, guildId, channelId) || [...this.sources.keys()].some(channel => affected(channel, guildId, channelId))) {
       this.controller.abort();
@@ -66,6 +75,7 @@ export class ConversationAccess {
   }
 
   async start(): Promise<boolean> {
+    if (await isPrismaUserRestricted(this.channel.guild.id, this.member.id)) return false;
     this.audience = await authorizedAudience(this.channel) ?? undefined;
     return this.allowed();
   }
@@ -91,8 +101,11 @@ export class ConversationAccess {
     this.assertCurrent();
   }
 
-  async reply(message: Message<true>, options: Parameters<Message<true>["reply"]>[0]): Promise<Message<true>> {
+  async reply(message: Message<true>, options: Parameters<Message<true>["reply"]>[0], restrictionNotice = false): Promise<Message<true>> {
     await this.check();
+    if (!restrictionNotice && await isPrismaUserRestricted(this.channel.guild.id, this.member.id)) {
+      throw new PrismaChannelUnavailable();
+    }
     this.assertCurrent();
     const sent = await message.reply(options);
     this.stopTyping();

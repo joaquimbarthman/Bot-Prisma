@@ -40,7 +40,7 @@ function fixture() {
   const guild = { id, name: "Comunidade", description: null, features: [], members: { me, cache: members }, roles,
     channels: { cache: channels, fetch: async (id: string) => channels.get(id) ?? null },
     presences: { cache: new Map() } } as unknown as Guild;
-  const memberId = nextId();
+  const memberId = nextId().padStart(18, "1");
   const member = { id: memberId, displayName: "Pessoa", guild, roles: { cache: new Collection() } } as unknown as GuildMember;
   members.set(memberId, member);
   const client = { user: { id: me.id } } as Client;
@@ -119,7 +119,7 @@ function fixture() {
     const interaction = {
       isChatInputCommand: () => true, inCachedGuild: () => true, guildId: guild.id, guild, commandName: name,
       memberPermissions: permitted ? new PermissionsBitField(PermissionFlagsBits.ManageGuild) : noPermissions,
-      options: { getSubcommand: () => action, getChannel: () => selected },
+      options: { getSubcommand: () => action, getChannel: () => selected, getString: () => memberId, getBoolean: () => action === "liberar" },
       deferReply: async (options: { flags: string[] }) => { flags.push(options.flags); },
       reply: async (options: { content: string; flags: string[] }) => { replies.push(options.content); flags.push(options.flags); },
       editReply: async (content: string) => { replies.push(content); },
@@ -159,6 +159,46 @@ test("responde no canal principal e no secundário e aceita retorno ao modo de c
   assert.equal(f.main.sent.length, 1);
   assert.equal(f.other.sent.length, 1);
   config.prismaAi.multichannel = false;
+  assert.equal(await f.send(f.message(f.other)), false);
+});
+
+test("restringe abuso direto em dois níveis e permite reverter o bloqueio por ID", async t => {
+  const f = await setup(t);
+  await f.manage("converstionall", "on");
+  config.prismaAi.userCooldownSeconds = 0;
+  assert.equal(await f.send(f.message(f.main, "Prisma, errou, resolve de novo")), true);
+  assert.equal(await f.send(f.message(f.main, "Prisma, sua idiota")), true);
+  assert.match(f.main.sent.at(-1)!, /10 minutos/);
+  assert.equal(await f.send(f.message(f.other)), false);
+
+  const denied = f.command("restriuser", "liberar", f.main.value, false);
+  assert.equal(await handleAiInteraction(denied.interaction), true);
+  assert.match(denied.replies[0], /Gerenciar servidor/);
+  assert.equal(await f.send(f.message(f.other)), false);
+
+  await f.manage("restriuser", "liberar");
+  assert.equal(await f.send(f.message(f.main, "Prisma, você deve se matar agora")), true);
+  assert.match(f.main.sent.at(-1)!, /24 horas/);
+  assert.equal(await f.send(f.message(f.other)), false);
+
+  await f.manage("restriuser", "bloquear");
+  assert.equal(await f.send(f.message(f.main)), false);
+  await f.manage("restriuser", "liberar");
+  assert.equal(await f.send(f.message(f.main)), true);
+});
+
+test("restringe a quarta solicitação de cálculo complexo, sem contar contas simples", async t => {
+  const f = await setup(t);
+  await f.manage("converstionall", "on");
+  config.prismaAi.userCooldownSeconds = 0;
+  const ask = (content: string) => f.send(f.message(f.main, content));
+  assert.equal(await ask("Prisma, quanto é 1 + 1?"), true);
+  for (const content of ["Prisma, calcule a integral de x²", "Prisma, resolva 3 * 6 + 4 / 2", "Prisma, calcule o determinante da matriz"]) {
+    assert.equal(await ask(content), true);
+    assert.match(f.main.sent.at(-1)!, /Entendi/);
+  }
+  assert.equal(await ask("Prisma, encontre a derivada de x³"), true);
+  assert.match(f.main.sent.at(-1)!, /10 minutos.*cálculos complexos/);
   assert.equal(await f.send(f.message(f.other)), false);
 });
 

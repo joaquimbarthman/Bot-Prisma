@@ -2,6 +2,10 @@ import { PermissionFlagsBits, SlashCommandBuilder } from "discord.js";
 import { prismaChannelTypes } from "./modules/ai/channel-policy.js";
 
 export const commands = [
+  new SlashCommandBuilder().setName("restriuser").setDescription("Controla o acesso de um usuário à conversa com a Prisma")
+    .setDefaultMemberPermissions(PermissionFlagsBits.ManageGuild)
+    .addStringOption(option => option.setName("id").setDescription("ID do usuário").setRequired(true).setMaxLength(20))
+    .addBooleanOption(option => option.setName("liberar").setDescription("Remove a restrição do usuário")),
   new SlashCommandBuilder().setName("prismachannel").setDescription("Controla onde a Prisma pode conversar")
     .setDefaultMemberPermissions(PermissionFlagsBits.ManageGuild)
     .addSubcommand(command => command.setName("block").setDescription("Bloqueia a conversa no canal")
