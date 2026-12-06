@@ -21,13 +21,37 @@ export class ConversationAccess {
   private readonly controller = new AbortController();
   readonly signal = this.controller.signal;
   private readonly sources = new Map<GuildBasedChannel, ChannelAudience>();
+  private typingTimer?: NodeJS.Timeout;
   audience?: ChannelAudience;
 
   constructor(private readonly channel: GuildBasedChannel, private readonly member: GuildMember) {
     active.add(this);
   }
 
-  dispose(): void { active.delete(this); }
+  dispose(): void {
+    this.stopTyping();
+    active.delete(this);
+  }
+
+  startTyping(channel: Message<true>["channel"]): void {
+    this.assertCurrent();
+    const refresh = () => {
+      if (!this.allowed()) {
+        this.stopTyping();
+        return;
+      }
+      void channel.sendTyping().catch(() => undefined);
+    };
+    this.typingTimer = setInterval(refresh, 8_000).unref();
+    this.signal.addEventListener("abort", this.stopTyping, { once: true });
+    refresh();
+  }
+
+  private readonly stopTyping = (): void => {
+    clearInterval(this.typingTimer);
+    this.typingTimer = undefined;
+    this.signal.removeEventListener("abort", this.stopTyping);
+  };
 
   get usesOtherChannels(): boolean { return [...this.sources.keys()].some(channel => channel.id !== this.channel.id); }
 
@@ -70,7 +94,9 @@ export class ConversationAccess {
   async reply(message: Message<true>, options: Parameters<Message<true>["reply"]>[0]): Promise<Message<true>> {
     await this.check();
     this.assertCurrent();
-    return message.reply(options);
+    const sent = await message.reply(options);
+    this.stopTyping();
+    return sent;
   }
 
   assertCurrent(): void {

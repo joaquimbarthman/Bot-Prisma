@@ -1,6 +1,7 @@
-export const PRISMA_AI_VERSION = "v3.29";
+export const PRISMA_AI_VERSION = "v3.30";
 
 export const PRISMA_AI_LATEST_UPDATE = [
+  "O Discord mostra a Prisma digitando enquanto ela pesquisa e prepara a resposta.",
   "O botão Abrir painel da Prisma usa o ícone de chip. Os ícones personalizados voltaram à verificação, às denúncias, à moderação e aos convites para jogar Genshin Impact.",
   "Os painéis da Prisma e de Call agora têm um botão Voltar para o menu. Nas telas internas, Voltar leva ao painel que você estava usando.",
   "Corrigimos um erro de emoji que impedia a abertura do painel de Call. O painel está disponível para Boosters, Ilustres, membros com cargo acima de Ilustres, administradores e o dono do servidor.",
@@ -36,6 +37,7 @@ export const PRISMA_AI_LATEST_UPDATE = [
 ] as const;
 
 export const PRISMA_AI_CAPABILITIES = [
+  "Manter o indicador de digitação ativo enquanto pesquisa e prepara uma resposta no Discord.",
   "Voltar dos painéis privados da Prisma e de Call ao menu de painéis na mesma mensagem.",
   "Oferecer o painel de Call para Boosters, Ilustres, membros com cargo acima de Ilustres, administradores e o dono do servidor.",
   "Conversar em canais, tópicos e no chat de texto de calls comunitárias elegíveis, com acesso controlado pelo /prismachannel.",

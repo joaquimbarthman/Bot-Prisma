@@ -552,8 +552,7 @@ async function processAiMessage(client: Client, message: Message<true>, access: 
   remember(cooldowns, key, Date.now());
 
   await access.check();
-  access.assertCurrent();
-  await message.channel.sendTyping();
+  access.startTyping(message.channel);
   if (operatorRuleCommand) {
     const rewrittenRule = await rewriteOperatorRule(operatorRuleCommand, access);
     if (!rewrittenRule) {
