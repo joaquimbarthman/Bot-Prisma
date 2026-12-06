@@ -95,8 +95,6 @@ export const config = {
     maxOutputTokens: integer("AI_MAX_OUTPUT_TOKENS", 450),
     historyMaxMessages: integer("AI_HISTORY_MAX_MESSAGES", 10),
     historyMaxChars: integer("AI_HISTORY_MAX_CHARS", 12000),
-    channelHistoryLimit: integer("AI_CHANNEL_HISTORY_LIMIT", 200),
-    channelHistoryExpandedLimit: integer("AI_CHANNEL_HISTORY_EXPANDED_LIMIT", 200),
     userCooldownSeconds: Math.max(3, integer("AI_USER_COOLDOWN_SECONDS", 3)),
     operatorUserId: PRISMA_CREATOR_ID,
     creatorUserId: PRISMA_CREATOR_ID,

@@ -213,7 +213,6 @@ test("o chat de games sem histórico permite resposta sem recuperar ou gravar co
 test("um recado curto recebe as 100 falas anteriores do canal sem filtro por assunto ou autor", async t => {
   const f = await setup(t);
   await f.manage("converstionall", "on");
-  config.prismaAi.channelHistoryLimit = 12;
   f.settings.memoryEnabled = false;
   const invite = f.message(f.main, "chama o Leos para jogar comigo ai prisma");
   const discussion = Array.from({ length: 97 }, (_, index) => f.message(f.main, `outro assunto ${index}`));
@@ -244,7 +243,7 @@ test("um recado curto recebe as 100 falas anteriores do canal sem filtro por ass
     return generate(...args);
   };
   assert.equal(await f.send(request), true);
-  assert.ok(fetches.some(options => options.limit === 100 && options.before === request.id));
+  assert.deepEqual(fetches, [{ limit: 100, before: request.id }]);
 });
 
 test("a mesma pessoa pode ter gerações simultâneas, com histórico separado e uma resposta por mensagem", async t => {

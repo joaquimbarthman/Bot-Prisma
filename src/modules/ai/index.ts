@@ -259,18 +259,10 @@ async function resolveContextUserNames(message: Message, userIds: string[]): Pro
   return users;
 }
 
-async function fetchChannelContext(message: Message, limit: number): Promise<ChannelContextMessage[]> {
-  const collected: Message[] = [];
-  let before = message.id;
-  for (const pageLimit of channelFetchPageSizes(limit)) {
-    const page = await message.channel.messages.fetch({ limit: pageLimit, before }).catch(() => null);
-    if (!page?.size) break;
-    const values = [...page.values()];
-    collected.push(...values);
-    before = values.at(-1)?.id ?? before;
-    if (values.length < pageLimit) break;
-  }
-  return collected.reverse().map((item) => ({
+async function fetchChannelContext(message: Message): Promise<ChannelContextMessage[]> {
+  const fetched = await message.channel.messages.fetch({ limit: 100, before: message.id }).catch(() => null);
+  if (!fetched) return [];
+  return [...fetched.values()].reverse().map((item) => ({
     id: item.id,
     authorId: item.author.id,
     authorName: item.member?.displayName ?? item.author.username,
@@ -278,21 +270,6 @@ async function fetchChannelContext(message: Message, limit: number): Promise<Cha
     createdAt: item.createdTimestamp,
     replyToId: item.reference?.messageId,
   }));
-}
-
-export function channelFetchPageSizes(limit: number): number[] {
-  const pages: number[] = [];
-  let remaining = Math.max(0, Math.floor(limit));
-  while (remaining > 0) { const size = Math.min(remaining, 100); pages.push(size); remaining -= size; }
-  return pages;
-}
-
-async function temporaryConversationHistory(message: Message, botId?: string): Promise<import("./store.js").HistoryItem[]> {
-  if (!botId) return [];
-  const fetched = await message.channel.messages.fetch({ limit: Math.min(config.prismaAi.historyMaxMessages, 12), before: message.id }).catch(() => null);
-  if (!fetched) return [];
-  return temporaryHistoryFromMessages([...fetched.values()].filter(item => item.createdTimestamp >= message.createdTimestamp - dayMs)
-    .map((item) => ({ authorId: item.author.id, content: item.cleanContent, createdAt: item.createdAt })), message.author.id, botId, message.channelId);
 }
 
 export function temporaryHistoryFromMessages(messages: Array<{ authorId: string; content: string; createdAt: Date }>, userId: string, botId: string, channelId: string): import("./store.js").HistoryItem[] {
@@ -303,7 +280,7 @@ export function temporaryHistoryFromMessages(messages: Array<{ authorId: string;
 }
 
 async function recentChannelContext(message: Message): Promise<string> {
-  const records = await fetchChannelContext(message, config.prismaAi.channelHistoryLimit);
+  const records = await fetchChannelContext(message);
   return selectTopicContext(records.filter(item => item.createdAt >= message.createdTimestamp - dayMs), message.cleanContent);
 }
 
@@ -576,16 +553,23 @@ async function processAiMessage(client: Client, message: Message<true>, access: 
   const prismaState = await services.getPrismaState(message.author.id);
   const socialTreatment = analyzeSocialTreatment(content, prismaState.relationship.attitudeScore);
   const contextNeeds = determineContextNeeds(content, { hasReply: !!message.reference?.messageId, mentionsOtherUser: message.mentions.users.some((user) => user.id !== client.user?.id && user.id !== message.author.id) });
-  const { learnedProfile, relevantMemories, emotionalState, selfLearnings } = await services.buildPrismaPersonalContext(message.author.id,
-    liveOnly ? { ...settings, memoryEnabled: false } : settings, content, contextNeeds, {
-    guild: message.guild, origin, access,
-  });
+  const [{ learnedProfile, relevantMemories, emotionalState, selfLearnings }, channelMessages, savedHistory] = await Promise.all([
+    services.buildPrismaPersonalContext(message.author.id, liveOnly ? { ...settings, memoryEnabled: false } : settings,
+      content, contextNeeds, { guild: message.guild, origin, access }),
+    liveOnly ? [] : fetchChannelContext(message),
+    !liveOnly && settings.memoryEnabled
+      ? services.recentHistory(message.author.id, message.channelId, config.prismaAi.historyMaxMessages, config.prismaAi.historyMaxChars, origin)
+      : [],
+  ]);
   const rememberedNickname = relevantMemories.find(item => item.memoryKey?.endsWith(":nickname"))?.content
     .replace(/^Prefere ser chamado\(a\) de /, "").replace(/\.$/, "");
   const replySettings = { ...settings, nickname: preferredNickname || settings.nickname || rememberedNickname || "" };
-  const history = liveOnly ? [] : settings.memoryEnabled
-    ? await services.recentHistory(message.author.id, message.channelId, config.prismaAi.historyMaxMessages, config.prismaAi.historyMaxChars, origin)
-    : await temporaryConversationHistory(message, client.user?.id);
+  const temporaryHistoryLimit = Math.min(config.prismaAi.historyMaxMessages, 12);
+  const history = !liveOnly && !settings.memoryEnabled && temporaryHistoryLimit > 0
+    ? temporaryHistoryFromMessages(channelMessages.slice(-temporaryHistoryLimit)
+      .filter(item => item.createdAt >= message.createdTimestamp - dayMs)
+      .map(item => ({ ...item, createdAt: new Date(item.createdAt) })), message.author.id, client.user.id, message.channelId)
+    : savedHistory;
   const currentPresence = message.guild?.presences.cache.get(message.author.id) ?? message.member.presence;
   const currentActivity = currentPresence ? publicActivity(currentPresence) : null;
   const [currentThought, operatorRules] = await Promise.all([
@@ -633,9 +617,6 @@ async function processAiMessage(client: Client, message: Message<true>, access: 
     replyContext.creatorIdentity = { id: creatorId, username: creatorName };
   }
   const musicResearchNeeded = needsMusicResearch(content, history);
-  const channelLimit = Math.max(100, config.prismaAi.channelHistoryLimit,
-    contextNeeds.expandedChannelContext ? config.prismaAi.channelHistoryExpandedLimit : 0);
-  const channelMessages = liveOnly ? [] : await fetchChannelContext(message, channelLimit);
   if (channelMessages.length) replyContext.channelExcerpt = channelMessages.map(item =>
     `[mensagem_id=${item.id}] [autor_id=${item.authorId}] ${item.authorName}${item.replyToId ? ` [resposta_a=${item.replyToId}]` : ""}: ${JSON.stringify(item.content)}`,
   ).join("\n");
