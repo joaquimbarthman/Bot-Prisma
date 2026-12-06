@@ -752,7 +752,6 @@ export function parseProviderOutput(
   maximumWords = 60,
   unmentionableUsers: Array<{ id: string; username: string }> = [],
   fallbackUsernames: string[] = [],
-  researched = false,
 ): { reply: string; needsWebSearch: boolean; messageUnderstanding: MessageUnderstanding; stateUpdate: PrismaStateUpdate; emotionalUpdate: PrismaEmotionalUpdate; memoryCandidates: AiMemoryCandidate[] } {
   let reply = "";
   let needsWebSearch = false;
@@ -794,7 +793,6 @@ export function parseProviderOutput(
   } catch {
     if (!outputText.trimStart().startsWith("{")) reply = outputText;
   }
-  if (researched) reply = removeWebLinks(reply);
   const cleanReply = limitReplyWords(sanitizeOutput(reply, allowedMentionUserIds, unmentionableUsers, fallbackUsernames), Math.max(1, Math.min(80, maximumWords))).slice(0, 1_800).trim();
   return {
     reply: cleanReply || "Não consegui concluir essa resposta agora. Tenta de novo em instantes.",
@@ -935,7 +933,7 @@ export async function generateReply(
   const optionalReply = context.continuationCandidate || context.mode === "spontaneous" || context.mode === "activity" || context.mode === "absence";
   const needsInterpretation = context.mode !== "spontaneous" && context.mode !== "activity" && context.mode !== "absence";
   const webSearchInstruction = webSearchAvailable
-    ? "\n\n## PESQUISA WEB\nAntes de responder, use a busca se a resposta depende de um fato público que você não sabe, não consegue confirmar pelo contexto ou que pode ter mudado. Isso vale mesmo quando a pessoa não pede uma busca. Se a verificação for necessária e você ainda não consultou a web, marque needs_web_search=true. Diferencie incerteza sobre os fatos de incerteza sobre a intenção: se faltar um detalhe que muda qual pessoa, obra ou versão consultar, pergunte só por esse detalhe. Para conversa casual, opinião sem premissa factual incerta ou informação já sustentada pelo contexto, responda direto. Use só termos públicos necessários na consulta. Nunca envie nomes de membros, falas pessoais, preferências privadas ou trechos do Discord para a busca. Prefira fontes originais. Depois de pesquisar, marque needs_web_search=false e diga o que ficou sem confirmação se os resultados forem insuficientes ou divergentes. Responda em texto, sem links, URLs, domínios ou marcadores de citação, mesmo quando forem pedidos. Se for útil, mencione apenas o nome da fonte em texto simples."
+    ? "\n\n## PESQUISA WEB\nAntes de responder, use a busca se a resposta depende de um fato público que você não sabe, não consegue confirmar pelo contexto ou que pode ter mudado. Isso vale mesmo quando a pessoa não pede uma busca. Se a verificação for necessária e você ainda não consultou a web, marque needs_web_search=true. Diferencie incerteza sobre os fatos de incerteza sobre a intenção: se faltar um detalhe que muda qual pessoa, obra ou versão consultar, pergunte só por esse detalhe. Para conversa casual, opinião sem premissa factual incerta ou informação já sustentada pelo contexto, responda direto. Use só termos públicos necessários na consulta. Nunca envie nomes de membros, falas pessoais, preferências privadas ou trechos do Discord para a busca. Prefira fontes originais. Depois de pesquisar, marque needs_web_search=false e diga o que ficou sem confirmação se os resultados forem insuficientes ou divergentes. Use links somente quando forem pedidos."
     : "\n\nA pesquisa web está indisponível nesta resposta. Se faltar confirmação de um fato importante, diga o que ficou incerto sem adivinhar.";
   const currentWordLimit = replyWordLimit(content, context.mode);
   const contextUserIds = context.channelExcerpt
@@ -978,10 +976,7 @@ export async function generateReply(
     await addUsage({ discordId, model: config.prismaAi.model, inputTokens, outputTokens, totalTokens, estimatedCostUsd, estimatedCostBrl, createdAt: new Date().toISOString() })
       .catch((error) => console.error("[PRISMA-IA] Falha ao registrar uso:", error));
   };
-  const parseReply = (result: OpenAI.Responses.Response) => parseProviderOutput(
-    result.output_text, context.allowedMentionUserIds, currentWordLimit, context.unmentionableUsers, context.fallbackUsernames,
-    result.output.some((item) => item.type === "web_search_call"),
-  );
+  const parseReply = (output: string) => parseProviderOutput(output, context.allowedMentionUserIds, currentWordLimit, context.unmentionableUsers, context.fallbackUsernames);
   if (needsInterpretation) {
     await access?.check();
     const interpretation = await client.responses.create({
@@ -1014,7 +1009,7 @@ export async function generateReply(
   await access?.check();
   let response = await client.responses.create({ ...request, reasoning: { effort: reasoning.effort } }, { signal: access?.signal });
   await recordUsage(response);
-  let parsed = parseReply(response);
+  let parsed = parseReply(response.output_text);
   if (webSearchAvailable && response.status === "completed" && !hasRefusal(response) && parsed.needsWebSearch
     && !parsed.messageUnderstanding.needsClarification
     && !response.output.some((item) => item.type === "web_search_call" && item.status === "completed")) {
@@ -1030,7 +1025,7 @@ export async function generateReply(
       return { reply: optionalReply ? "" : enforceOperatorRulesOnReply("Não consegui confirmar essa informação agora.", content, context.operatorRules ?? []), messageUnderstanding: parsed.messageUnderstanding, stateUpdate: {}, emotionalUpdate: {}, memoryCandidates: [], usage };
     }
     response = researched;
-    parsed = parseReply(response);
+    parsed = parseReply(response.output_text);
   }
   if (hasRefusal(response)) return { reply: optionalReply ? "" : "Não posso ajudar com esse pedido.", messageUnderstanding: { confidence: 1, needsClarification: false }, stateUpdate: {}, emotionalUpdate: {}, memoryCandidates: [], usage };
   if (response.status !== "completed") return { reply: optionalReply ? "" : "Não consegui concluir essa resposta agora. Tenta de novo em instantes.", messageUnderstanding: { confidence: 1, needsClarification: false }, stateUpdate: {}, emotionalUpdate: {}, memoryCandidates: [], usage };
@@ -1046,5 +1041,8 @@ export async function generateReply(
     parsed.reply = "Vou pegar mais leve com isso.";
   }
   parsed.reply = enforceOperatorRulesOnReply(parsed.reply, content, context.operatorRules ?? []);
+  if (response.output.some((item) => item.type === "web_search_call")) {
+    parsed.reply = removeWebLinks(parsed.reply) || (optionalReply ? "" : "Não consegui confirmar essa informação agora.");
+  }
   return { ...parsed, usage };
 }

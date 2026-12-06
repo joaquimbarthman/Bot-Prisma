@@ -1,7 +1,7 @@
-export const PRISMA_AI_VERSION = "v3.31";
+export const PRISMA_AI_VERSION = "v3.32";
 
 export const PRISMA_AI_LATEST_UPDATE = [
-  "As respostas de pesquisa da Prisma saem sem links, inclusive quando um endereço aparece cortado.",
+  "A Prisma voltou ao fluxo anterior de pesquisa. O texto enviado ao chat omite links e citações cortadas.",
   "O Discord mostra a Prisma digitando enquanto ela pesquisa e prepara a resposta.",
   "O botão Abrir painel da Prisma usa o ícone de chip. Os ícones personalizados voltaram à verificação, às denúncias, à moderação e aos convites para jogar Genshin Impact.",
   "Os painéis da Prisma e de Call agora têm um botão Voltar para o menu. Nas telas internas, Voltar leva ao painel que você estava usando.",
