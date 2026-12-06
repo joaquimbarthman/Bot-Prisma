@@ -1,6 +1,7 @@
-export const PRISMA_AI_VERSION = "v3.32";
+export const PRISMA_AI_VERSION = "v3.33";
 
 export const PRISMA_AI_LATEST_UPDATE = [
+  "A Prisma tem mais espaço para concluir pesquisas e tenta novamente quando a resposta é cortada pelo limite de geração.",
   "A Prisma voltou ao fluxo anterior de pesquisa. O texto enviado ao chat omite links e citações cortadas.",
   "O Discord mostra a Prisma digitando enquanto ela pesquisa e prepara a resposta.",
   "O botão Abrir painel da Prisma usa o ícone de chip. Os ícones personalizados voltaram à verificação, às denúncias, à moderação e aos convites para jogar Genshin Impact.",

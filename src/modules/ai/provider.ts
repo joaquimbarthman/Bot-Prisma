@@ -1009,6 +1009,19 @@ export async function generateReply(
   await access?.check();
   let response = await client.responses.create({ ...request, reasoning: { effort: reasoning.effort } }, { signal: access?.signal });
   await recordUsage(response);
+  const researchTokenLimit = Math.max(2_400, request.max_output_tokens);
+  if (webSearchAvailable && response.status === "incomplete"
+    && response.incomplete_details?.reason === "max_output_tokens"
+    && request.max_output_tokens < researchTokenLimit
+    && await monthlyCostBrl() < config.prismaAi.monthlyBudgetBrl) {
+    await access?.check();
+    response = await client.responses.create({
+      ...request,
+      max_output_tokens: researchTokenLimit,
+      reasoning: { effort: reasoning.effort },
+    }, { signal: access?.signal });
+    await recordUsage(response);
+  }
   let parsed = parseReply(response.output_text);
   if (webSearchAvailable && response.status === "completed" && !hasRefusal(response) && parsed.needsWebSearch
     && !parsed.messageUnderstanding.needsClarification
@@ -1016,7 +1029,12 @@ export async function generateReply(
     const canResearch = await monthlyCostBrl() < config.prismaAi.monthlyBudgetBrl;
     await access?.check();
     const researched = canResearch
-      ? await client.responses.create({ ...request, reasoning: { effort: "medium" }, tool_choice: "required" }, { signal: access?.signal })
+      ? await client.responses.create({
+        ...request,
+        max_output_tokens: researchTokenLimit,
+        reasoning: { effort: "medium" },
+        tool_choice: "required",
+      }, { signal: access?.signal })
         .catch((error) => { console.warn("[PRISMA-IA] Falha ao confirmar informação na web:", error); return null; })
       : null;
     if (researched) await recordUsage(researched);
@@ -1028,7 +1046,10 @@ export async function generateReply(
     parsed = parseReply(response.output_text);
   }
   if (hasRefusal(response)) return { reply: optionalReply ? "" : "Não posso ajudar com esse pedido.", messageUnderstanding: { confidence: 1, needsClarification: false }, stateUpdate: {}, emotionalUpdate: {}, memoryCandidates: [], usage };
-  if (response.status !== "completed") return { reply: optionalReply ? "" : "Não consegui concluir essa resposta agora. Tenta de novo em instantes.", messageUnderstanding: { confidence: 1, needsClarification: false }, stateUpdate: {}, emotionalUpdate: {}, memoryCandidates: [], usage };
+  if (response.status !== "completed") {
+    console.warn("[PRISMA-IA] Resposta não concluída:", response.status, response.incomplete_details?.reason);
+    return { reply: optionalReply ? "" : "Não consegui concluir essa resposta agora. Tenta de novo em instantes.", messageUnderstanding: { confidence: 1, needsClarification: false }, stateUpdate: {}, emotionalUpdate: {}, memoryCandidates: [], usage };
+  }
   if (optionalReply && (/^_*silencio_*[.!]?$/i.test(parsed.reply) || parsed.reply.startsWith("Não consegui concluir essa resposta"))) {
     return { ...parsed, reply: "", usage };
   }
