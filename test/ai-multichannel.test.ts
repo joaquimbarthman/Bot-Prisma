@@ -210,6 +210,43 @@ test("o chat de games sem histórico permite resposta sem recuperar ou gravar co
   assert.deepEqual(f.learned, []);
 });
 
+test("um recado curto recebe as 100 falas anteriores do canal sem filtro por assunto ou autor", async t => {
+  const f = await setup(t);
+  await f.manage("converstionall", "on");
+  config.prismaAi.channelHistoryLimit = 12;
+  f.settings.memoryEnabled = false;
+  const invite = f.message(f.main, "chama o Leos para jogar comigo ai prisma");
+  const discussion = Array.from({ length: 97 }, (_, index) => f.message(f.main, `outro assunto ${index}`));
+  const update = f.message(f.main, "meu fort ainda ta baixando");
+  const comment = f.message(f.main, "essa merda");
+  const request = f.message(f.main, "avisa ele prisma");
+  const previous = [invite, ...discussion, update, comment];
+  const joca = { id: nextId(), username: "Joca", bot: false };
+  f.guild.members.cache.set(joca.id, { displayName: "Joca", user: joca } as GuildMember);
+  for (const item of [...previous].reverse()) {
+    f.main.discordHistory.set(item.id, { ...item, member: null, author: item === invite ? joca : { ...request.author, username: "Leos" },
+      createdTimestamp: request.createdTimestamp - 2 * 24 * 60 * 60_000 } as unknown as Message<true>);
+  }
+  const fetches: Array<{ limit: number; before: string }> = [];
+  const channel = request.channel as unknown as { messages: { fetch: (options: { limit: number; before: string }) => Promise<Collection<string, Message<true>>> } };
+  channel.messages.fetch = async options => {
+    fetches.push(options);
+    return new Collection([...f.main.discordHistory.entries()].slice(0, options.limit));
+  };
+  const generate = f.services.generateReply!;
+  f.services.generateReply = async (...args) => {
+    const lines = args[5]?.channelExcerpt?.split("\n") ?? [];
+    assert.equal(lines.length, 100);
+    assert.match(lines[0], /Joca: "chama o Leos para jogar comigo ai prisma"/);
+    assert.match(lines[98], /Leos: "meu fort ainda ta baixando"/);
+    assert.match(lines[99], /Leos: "essa merda"/);
+    assert.ok(!args[5]?.allowedMentionUserIds?.includes(joca.id));
+    return generate(...args);
+  };
+  assert.equal(await f.send(request), true);
+  assert.ok(fetches.some(options => options.limit === 100 && options.before === request.id));
+});
+
 test("a mesma pessoa pode ter gerações simultâneas, com histórico separado e uma resposta por mensagem", async t => {
   const f = await setup(t);
   await f.manage("converstionall", "on");

@@ -1,6 +1,7 @@
-export const PRISMA_AI_VERSION = "v3.33";
+export const PRISMA_AI_VERSION = "v3.34";
 
 export const PRISMA_AI_LATEST_UPDATE = [
+  "Ao responder em canais com histórico habilitado, a Prisma lê pelo menos as 100 mensagens anteriores quando disponíveis, inclusive conversas entre outras pessoas. Isso ajuda a entender pedidos como “avisa ele”.",
   "A Prisma tem mais espaço para concluir pesquisas e tenta novamente quando a resposta é cortada pelo limite de geração.",
   "A Prisma voltou ao fluxo anterior de pesquisa. O texto enviado ao chat omite links e citações cortadas.",
   "O Discord mostra a Prisma digitando enquanto ela pesquisa e prepara a resposta.",
@@ -39,6 +40,7 @@ export const PRISMA_AI_LATEST_UPDATE = [
 ] as const;
 
 export const PRISMA_AI_CAPABILITIES = [
+  "Usar as mensagens recentes do mesmo canal ou tópico para entender falas de outras pessoas e identificar o conteúdo e o destinatário de recados.",
   "Manter o indicador de digitação ativo enquanto pesquisa e prepara uma resposta no Discord.",
   "Voltar dos painéis privados da Prisma e de Call ao menu de painéis na mesma mensagem.",
   "Oferecer o painel de Call para Boosters, Ilustres, membros com cargo acima de Ilustres, administradores e o dono do servidor.",

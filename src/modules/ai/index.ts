@@ -152,13 +152,9 @@ export function operatorRuleFromMessage(content: string): string | null {
   return instruction;
 }
 
-function needsChannelContext(message: Message): boolean {
-  return /\b(?:o que .{0,40} (?:falou|disse)|que (?:ele|ela) (?:falou|disse)|mensagem (?:dele|dela)|resum(?:a|e) (?:a|essa) conversa|contexto da conversa)\b/i.test(normalized(message.content));
-}
-
 function requestsDirectMention(content: string): boolean {
   const text = normalized(content);
-  return /\b(?:chama|chame|marca|marque|menciona|mencione|convida|convide|manda|mande|envia|envie|escreve|escreva|fala|fale|diz|diga|pergunta|pergunte|responde|responda|cumprimenta|cumprimente|sauda|saude|interage|interaja)\b/i.test(text)
+  return /\b(?:chama|chame|marca|marque|menciona|mencione|convida|convide|avisa|avise|manda|mande|envia|envie|escreve|escreva|fala|fale|diz|diga|pergunta|pergunte|responde|responda|cumprimenta|cumprimente|sauda|saude|interage|interaja)\b/i.test(text)
     || /\b(?:de|da)\s+(?:um\s+)?(?:oi|ola|bom dia|boa tarde|boa noite|boas?\s+vindas?)\b/i.test(text)
     || /\b(?:puxa|puxe|inicia|inicie|comeca|comece)\b.{0,45}\b(?:assunto|conversa|papo)\b.{0,45}\b(?:com|pro|pra|para)\b/i.test(text)
     || /\b(?:conversa|fale|fala|interage|interaja)\s+(?:ai\s+)?(?:com|pro|pra)\b/i.test(text);
@@ -263,7 +259,7 @@ async function resolveContextUserNames(message: Message, userIds: string[]): Pro
   return users;
 }
 
-async function topicAwareChannelContext(message: Message, limit: number): Promise<string> {
+async function fetchChannelContext(message: Message, limit: number): Promise<ChannelContextMessage[]> {
   const collected: Message[] = [];
   let before = message.id;
   for (const pageLimit of channelFetchPageSizes(limit)) {
@@ -274,13 +270,7 @@ async function topicAwareChannelContext(message: Message, limit: number): Promis
     before = values.at(-1)?.id ?? before;
     if (values.length < pageLimit) break;
   }
-  if (message.reference?.channelId === message.channelId && message.reference.messageId
-    && !collected.some((item) => item.id === message.reference?.messageId)) {
-    const referenced = await message.fetchReference().catch(() => null);
-    if (referenced?.channelId === message.channelId && referenced.guildId === message.guildId) collected.push(referenced);
-  }
-  const cutoff = message.createdTimestamp - dayMs;
-  const records: ChannelContextMessage[] = collected.filter(item => item.createdTimestamp >= cutoff).map((item) => ({
+  return collected.reverse().map((item) => ({
     id: item.id,
     authorId: item.author.id,
     authorName: item.member?.displayName ?? item.author.username,
@@ -288,7 +278,6 @@ async function topicAwareChannelContext(message: Message, limit: number): Promis
     createdAt: item.createdTimestamp,
     replyToId: item.reference?.messageId,
   }));
-  return selectTopicContext(records, message.cleanContent, message.reference?.messageId);
 }
 
 export function channelFetchPageSizes(limit: number): number[] {
@@ -313,8 +302,10 @@ export function temporaryHistoryFromMessages(messages: Array<{ authorId: string;
     .map((item) => ({ discordId: userId, channelId, role: item.authorId === botId ? "assistant" as const : "user" as const, content: item.content, createdAt: item.createdAt.toISOString() }));
 }
 
-async function recentChannelContext(message: Message): Promise<string> { return topicAwareChannelContext(message, config.prismaAi.channelHistoryLimit); }
-async function expandedChannelContext(message: Message): Promise<string> { return topicAwareChannelContext(message, config.prismaAi.channelHistoryExpandedLimit); }
+async function recentChannelContext(message: Message): Promise<string> {
+  const records = await fetchChannelContext(message, config.prismaAi.channelHistoryLimit);
+  return selectTopicContext(records.filter(item => item.createdAt >= message.createdTimestamp - dayMs), message.cleanContent);
+}
 
 export function isRealEveryoneMention(content: string, mentionsEveryone: boolean): boolean {
   return mentionsEveryone && /(^|\s)@everyone\b/i.test(content);
@@ -641,13 +632,13 @@ async function processAiMessage(client: Client, message: Message<true>, access: 
     const creatorName = creatorUser?.username.replace(/[^\p{L}\p{N}_. -]/gu, "").trim().slice(0, 40) || null;
     replyContext.creatorIdentity = { id: creatorId, username: creatorName };
   }
-  const mentionNeedsChannel = requestsDirectMention(content) && /\b(?:ele|ela|esse|essa|dele|dela)\b/iu.test(content);
   const musicResearchNeeded = needsMusicResearch(content, history);
-  if (!liveOnly && (contextNeeds.channelContext || followUp || needsChannelContext(message) || mentionNeedsChannel || musicResearchNeeded)) {
-    let channelContext = await recentChannelContext(message);
-    if (contextNeeds.expandedChannelContext) channelContext = await expandedChannelContext(message) || channelContext;
-    if (channelContext) replyContext.channelExcerpt = channelContext;
-  }
+  const channelLimit = Math.max(100, config.prismaAi.channelHistoryLimit,
+    contextNeeds.expandedChannelContext ? config.prismaAi.channelHistoryExpandedLimit : 0);
+  const channelMessages = liveOnly ? [] : await fetchChannelContext(message, channelLimit);
+  if (channelMessages.length) replyContext.channelExcerpt = channelMessages.map(item =>
+    `[mensagem_id=${item.id}] [autor_id=${item.authorId}] ${item.authorName}${item.replyToId ? ` [resposta_a=${item.replyToId}]` : ""}: ${JSON.stringify(item.content)}`,
+  ).join("\n");
   if (musicResearchNeeded) {
     await access.check();
     replyContext.lyricsResearchAttempted = true;
@@ -658,7 +649,7 @@ async function processAiMessage(client: Client, message: Message<true>, access: 
         await access.check();
         return fetch(input, { ...init, signal: AbortSignal.any([access.signal, ...(init?.signal ? [init.signal] : [])]) });
       },
-      [...(replyContext.channelExcerpt?.split("\n").filter((line) => line.startsWith("[mensagem_id="))
+      [...(selectTopicContext(channelMessages, content, message.reference?.messageId).split("\n").filter((line) => line.startsWith("[mensagem_id="))
         .map((line) => line.replace(/^\[mensagem_id=\d+\] \[autor_id=\d+\] [^:]*:\s*/u, "")) ?? []),
         ...(currentActivity ? [currentActivity.description] : [])],
       referencedMessage?.cleanContent,
@@ -671,7 +662,7 @@ async function processAiMessage(client: Client, message: Message<true>, access: 
   const requestedMentionUserIds = explicitlyRequestedMentionUserIds(content, message.mentions.users.keys(), client.user?.id, message.author.id);
   const { allowedMentionUserIds, unmentionableUsers: unavailableCurrentMentions } = await resolveRequestedMentions(message, currentMessageMentionIds);
   const requestedResolution = await resolveRequestedMentions(message, requestedMentionUserIds);
-  const contextUserIds = [...new Set([...contextUserIdsForNames(replyContext.channelExcerpt), ...(referencedAuthorId ? [referencedAuthorId] : [])])]
+  const contextUserIds = [...new Set([...(referencedAuthorId ? [referencedAuthorId] : []), ...channelMessages.slice().reverse().map(item => item.authorId)])]
     .filter((id) => id !== client.user?.id && !allowedMentionUserIds.includes(id));
   const contextUsersForNames = await resolveContextUserNames(message, contextUserIds);
   const unmentionableUsers = [...new Map([...unavailableCurrentMentions, ...requestedResolution.unmentionableUsers, ...contextUsersForNames].map((user) => [user.id, user])).values()];
